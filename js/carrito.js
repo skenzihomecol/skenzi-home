@@ -5,6 +5,7 @@
 "use strict";
 
 const CLAVE_CARRITO = "skenzi_carrito";
+const CLAVE_NOTIFICACIONES_PEDIDOS = "skenzi_pedidos_tienda";
 const NUMERO_WHATSAPP = "573137541978";
 
 const FORMATO_COP = new Intl.NumberFormat("es-CO", {
@@ -691,6 +692,19 @@ function vaciarCarrito() {
     mostrarCarrito();
 }
 
+function guardarNotificacionPedidoTienda(pedidoPayload) {
+    try {
+        const existentes = JSON.parse(
+            localStorage.getItem(CLAVE_NOTIFICACIONES_PEDIDOS) || "[]"
+        );
+        const lista = Array.isArray(existentes) ? existentes : [];
+        lista.unshift(pedidoPayload);
+        localStorage.setItem(CLAVE_NOTIFICACIONES_PEDIDOS, JSON.stringify(lista));
+    } catch (error) {
+        console.warn("No se pudo guardar notificación del pedido para el admin:", error);
+    }
+}
+
 async function enviarPedido() {
     const carrito = leerCarrito();
 
@@ -729,6 +743,7 @@ async function enviarPedido() {
     }
 
     const items = [];
+    const itemsDetallados = [];
 
     for (const item of carrito) {
         const producto = productosCarrito.find(
@@ -755,6 +770,13 @@ async function enviarPedido() {
         items.push({
             id: producto.id,
             cantidad
+        });
+
+        itemsDetallados.push({
+            producto_id: producto.id,
+            nombre: producto.nombre,
+            cantidad,
+            precio: Number(producto.precio_venta) || 0
         });
     }
 
@@ -784,16 +806,32 @@ async function enviarPedido() {
             throw new Error("No recibimos el número del pedido.");
         }
 
-        const lineas = items.map(item => {
-            const producto = productosCarrito.find(
-                p => String(p.id) === String(item.id)
-            );
-
-            return `- ${producto.nombre} x ${item.cantidad}`;
-        });
-
         const subtotalFinal = Number(pedido.subtotal) || 0;
         const totalFinal = Number(pedido.total) || (subtotalFinal + costoEnvio);
+
+        guardarNotificacionPedidoTienda({
+            id: String(pedido.numero),
+            codigo: String(pedido.numero),
+            origen: "pagina",
+            estado: "Por confirmar",
+            creado_en: new Date().toISOString(),
+            datos_limpiados: false,
+            cliente: cliente.nombre,
+            telefono: cliente.celular,
+            ciudad: cliente.ciudad,
+            barrio: cliente.barrio || "",
+            direccion: cliente.direccion,
+            nota: cliente.indicaciones || "",
+            metodo_pago: metodoPago,
+            subtotal: subtotalFinal,
+            domicilio: costoEnvio,
+            total: totalFinal,
+            items: itemsDetallados
+        });
+
+        const lineas = itemsDetallados.map(
+            item => `- ${item.nombre} x ${item.cantidad}`
+        );
 
         const mensaje = [
             "NUEVO PEDIDO - SKENZI HOME",
