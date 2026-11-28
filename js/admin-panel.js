@@ -1369,4 +1369,188 @@ async function iniciarPanel() {
                 precio_venta: precio,
                 existencias: existencias,
                 stock_minimo: stockMinimo,
-                codigo_barras: document.getElement
+                codigo_barras: document.getElementById("producto-codigo").value.trim() || null,
+                imagen_url: imagenUrl,
+                imagenes_adicionales: urlsAdicionales,
+                activo: activo,
+                es_novedad: productoNovedad?.checked ?? false,
+                es_destacado: productoDestacado?.checked ?? false,
+                en_oferta: productoEnEdicion?.en_oferta ?? false
+            };
+
+            mensaje.textContent = productoEnEdicion
+                ? "Actualizando producto..."
+                : "Guardando producto...";
+
+            let resultado;
+
+            if (productoEnEdicion) {
+                resultado = await db
+                    .from("productos")
+                    .update(datosProducto)
+                    .eq("id", productoEnEdicion.id);
+            } else {
+                resultado = await db
+                    .from("productos")
+                    .insert([datosProducto]);
+            }
+
+            if (resultado.error) {
+                throw resultado.error;
+            }
+
+            if (datosProducto.es_destacado) {
+                let consulta = db
+                    .from("productos")
+                    .update({ es_destacado: false })
+                    .eq("es_destacado", true);
+
+                if (productoEnEdicion) {
+                    consulta = consulta.neq("id", productoEnEdicion.id);
+                }
+
+                const { error: errorDestacados } = await consulta;
+                if (errorDestacados) throw errorDestacados;
+            }
+
+            mensaje.style.color = "#394E3C";
+            mensaje.textContent = productoEnEdicion
+                ? "¡Producto actualizado correctamente!"
+                : "¡Producto guardado correctamente!";
+
+            productoEnEdicion = null;
+            await cargarProductos();
+
+            formulario.reset();
+            imagenPrincipal.value = "";
+            imagenesAdicionales.value = "";
+            vistaPrincipal.innerHTML = "";
+            vistaAdicionales.innerHTML = "";
+
+            setTimeout(() => {
+                cerrarFormularioProducto();
+            }, 1200);
+
+        } catch (error) {
+            console.error("Error guardando producto:", error);
+            await limpiarImagenesSubidas(rutasSubidas);
+            mensaje.style.color = "#A34E43";
+            mensaje.textContent = "No se pudo guardar: " + error.message;
+        } finally {
+            botonGuardar.disabled = false;
+            botonGuardar.textContent = "GUARDAR PRODUCTO";
+        }
+    });
+
+    // ======================================
+    // BÚSQUEDA Y FILTROS
+    // ======================================
+
+    buscar?.addEventListener("input", mostrarProductos);
+    filtro?.addEventListener("change", mostrarProductos);
+
+    // ======================================
+    // IMPRIMIR ETIQUETA POS-80C
+    // ======================================
+
+    function imprimirEtiqueta(producto) {
+
+        if (typeof JsBarcode === "undefined") {
+            alert("No se ha cargado el generador de códigos de barras.");
+            return;
+        }
+
+        const codigo = producto.codigo_barras ||
+            ("SH" + producto.id.replace(/-/g, "").substring(0, 10)).toUpperCase();
+
+        const ventana = window.open("", "_blank", "width=420,height=650");
+
+        if (!ventana) {
+            alert("Permite las ventanas emergentes para imprimir.");
+            return;
+        }
+
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+
+        try {
+            JsBarcode(svg, codigo, {
+                format: "CODE128",
+                width: 2,
+                height: 48,
+                displayValue: true,
+                fontSize: 13,
+                margin: 2
+            });
+        } catch (error) {
+            ventana.close();
+            alert("No se pudo generar el código de barras.");
+            return;
+        }
+
+        const codigoSVG = svg.outerHTML;
+
+        ventana.document.write(`
+            <!DOCTYPE html>
+            <html lang="es">
+            <head>
+                <meta charset="UTF-8">
+                <title>Etiqueta Skenzi Home</title>
+                <style>
+                    @page { size: 80mm auto; margin: 2mm; }
+                    * { box-sizing: border-box; }
+                    body { width: 72mm; margin: 0 auto; padding: 2mm 0; color: #111; font-family: Arial, sans-serif; text-align: center; }
+                    .marca { font-size: 16px; font-weight: bold; letter-spacing: 2px; }
+                    .producto { font-size: 14px; font-weight: bold; margin: 6px 0 4px; overflow-wrap: anywhere; }
+                    .referencia { font-size: 10.5px; margin-bottom: 6px; }
+                    .precio { font-size: 22px; font-weight: bold; margin: 6px 0; }
+                    .barcode { width: 100%; height: auto; max-height: 60px; }
+                    .pie { font-size: 10px; margin-top: 6px; }
+                    @media screen { body { padding: 10px; } }
+                </style>
+            </head>
+            <body>
+                <div class="marca">SKENZI HOME</div>
+                <div class="producto">${escapar(producto.nombre)}</div>
+                <div class="referencia">Ref: ${escapar(codigo)}</div>
+                <div class="precio">${formatearPrecio(producto.precio_venta)}</div>
+                ${codigoSVG}
+                <div class="pie">Gracias por tu compra</div>
+                <script>
+                    window.onload = function() {
+                        setTimeout(function() { window.print(); }, 300);
+                    };
+                <\/script>
+            </body>
+            </html>
+        `);
+
+        ventana.document.close();
+    }
+
+    // ======================================
+    // INICIAR PANEL
+    // ======================================
+
+    try {
+        pedidos = leerPedidosLocales();
+        sincronizarNotificacionesTienda();
+        purgarDatosClientesAntiguos(false);
+
+        await cargarCategorias();
+        await cargarProductos();
+
+        mostrarNotificacionesTienda();
+        mostrarPedidos();
+
+        console.log("Panel administrativo SKENZI HOME iniciado.");
+
+    } catch (error) {
+        console.error("Error iniciando panel:", error);
+        lista.innerHTML = `
+            <p class="mensaje-admin">
+                No se pudo iniciar el panel:
+                ${escapar(error.message)}
+            </p>
+        `;
+    }
+}
