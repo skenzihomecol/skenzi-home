@@ -577,4 +577,755 @@ async function iniciarPanel() {
 
             return `
                 <article class="producto-admin-card pedido-card">
-                    <div class="producto-admin-info
+                    <div class="producto-admin-info">
+                        <div>
+                            <strong>Pedido #${escapar(ped.codigo)}</strong>
+                            <span class="badge-estado">${escapar(ped.estado || "Pendiente")}</span>
+                            ${ped.datos_limpiados ? `<small> · Datos cliente borrados (&gt;48h)</small>` : `<small> · ${escapar(new Date(ped.creado_en).toLocaleString("es-CO"))}</small>`}
+                            <h3>${escapar(ped.cliente)} · ${escapar(ped.telefono)}</h3>
+                            <p>${escapar(ped.direccion)} (${escapar(ped.ciudad)})</p>
+                            <p><strong>Productos:</strong> ${itemsTexto}</p>
+                            <strong>Total: ${formatearPrecio(ped.total)}</strong>
+                        </div>
+                    </div>
+
+                    <div class="acciones-producto-admin">
+                        <select class="select-estado-pedido" data-id="${escapar(ped.id)}">
+                            ${["Pendiente", "Empacado", "Enviado", "Entregado"].map(est => `
+                                <option value="${est}" ${ped.estado === est ? "selected" : ""}>${est}</option>
+                            `).join("")}
+                        </select>
+
+                        <button type="button" class="btn-rotulo" data-id="${escapar(ped.id)}">
+                            Rótulo envío
+                        </button>
+
+                        <button type="button" class="btn-recibo" data-id="${escapar(ped.id)}">
+                            Recibo
+                        </button>
+                    </div>
+                </article>
+            `;
+        }).join("");
+
+        listaPedidosEl.querySelectorAll(".select-estado-pedido").forEach(sel => {
+            sel.addEventListener("change", () => {
+                const ped = pedidos.find(item => String(item.id) === String(sel.dataset.id));
+                if (ped) {
+                    ped.estado = sel.value;
+                    guardarPedidosLocales();
+                    mostrarPedidos();
+                }
+            });
+        });
+
+        listaPedidosEl.querySelectorAll(".btn-rotulo").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const ped = pedidos.find(item => String(item.id) === String(btn.dataset.id));
+                if (ped) abrirDocumentoPedido(ped, "rotulo");
+            });
+        });
+
+        listaPedidosEl.querySelectorAll(".btn-recibo").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const ped = pedidos.find(item => String(item.id) === String(btn.dataset.id));
+                if (ped) abrirDocumentoPedido(ped, "recibo");
+            });
+        });
+    }
+
+    function abrirDocumentoPedido(ped, tipo) {
+        if (!modalDocumento || !contenidoDocumento) return;
+
+        const items = Array.isArray(ped.items) ? ped.items : [];
+        const lineasItems = items
+            .map(i => `- ${i.nombre} (x${i.cantidad}) — ${formatearPrecio((Number(i.precio) || 0) * (Number(i.cantidad) || 1))}`)
+            .join("\n");
+
+        if (tipo === "rotulo") {
+            etiquetaDocumento.textContent = "RÓTULO DE ENVÍO";
+            tituloDocumento.textContent = `Pedido #${ped.codigo}`;
+            textoDocumentoActual = [
+                "SKENZI HOME · ENVÍO",
+                "REMITENTE: Skenzi Home (WhatsApp: 3018451481)",
+                `PEDIDO: #${ped.codigo}`,
+                `DESTINATARIO: ${ped.cliente}`,
+                `TELÉFONO: ${ped.telefono}`,
+                `CIUDAD: ${ped.ciudad}`,
+                `DIRECCIÓN: ${ped.direccion}`,
+                ped.nota ? `NOTA: ${ped.nota}` : "",
+                `CONTENIDO: ${items.map(i => `${i.nombre} x${i.cantidad}`).join(", ")}`
+            ].filter(Boolean).join("\n");
+        } else {
+            etiquetaDocumento.textContent = "RECIBO DE VENTA";
+            tituloDocumento.textContent = `Recibo #${ped.codigo}`;
+            textoDocumentoActual = [
+                "SKENZI HOME · RECIBO DE VENTA",
+                `PEDIDO: #${ped.codigo}`,
+                `FECHA: ${new Date(ped.creado_en).toLocaleString("es-CO")}`,
+                `CLIENTE: ${ped.cliente}`,
+                `PAGO: ${ped.metodo_pago || "Contraentrega"}`,
+                "--------------------------------",
+                lineasItems,
+                "--------------------------------",
+                `TOTAL: ${formatearPrecio(ped.total)}`,
+                "Conserve este recibo para cambios o garantía."
+            ].join("\n");
+        }
+
+        contenidoDocumento.innerHTML = `<pre class="texto-documento">${escapar(textoDocumentoActual)}</pre>`;
+        modalDocumento.hidden = false;
+    }
+
+    btnToggleNuevoPedido?.addEventListener("click", () => {
+        if (!formNuevoPedido) return;
+        poblarSelectProductosPedido();
+        formNuevoPedido.hidden = !formNuevoPedido.hidden;
+    });
+
+    btnCancelarPedido?.addEventListener("click", () => {
+        if (formNuevoPedido) {
+            formNuevoPedido.reset();
+            formNuevoPedido.hidden = true;
+        }
+    });
+
+    btnLimpiarExpirados?.addEventListener("click", () => {
+        purgarDatosClientesAntiguos(true);
+    });
+
+    buscarPedido?.addEventListener("input", mostrarPedidos);
+    filtroEstadoPedido?.addEventListener("change", mostrarPedidos);
+
+    formNuevoPedido?.addEventListener("submit", async evento => {
+        evento.preventDefault();
+
+        const prodId = document.getElementById("pedido-producto").value;
+        const cantidad = Math.max(1, Number(document.getElementById("pedido-cantidad").value) || 1);
+        const prod = productos.find(p => String(p.id) === String(prodId));
+
+        if (!prod) {
+            alert("Selecciona un producto válido.");
+            return;
+        }
+
+        const stockActual = Number(prod.existencias) || 0;
+        if (stockActual < cantidad) {
+            alert(`Stock insuficiente. Disponible: ${stockActual}`);
+            return;
+        }
+
+        const precioUnitario = Number(prod.precio_venta) || 0;
+        const nuevoStock = stockActual - cantidad;
+
+        try {
+            const { error } = await db
+                .from("productos")
+                .update({ existencias: nuevoStock })
+                .eq("id", prod.id);
+
+            if (error) throw error;
+
+            const nuevoPedido = {
+                id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+                codigo: "SK-" + String(Date.now()).slice(-6),
+                cliente: document.getElementById("pedido-cliente").value.trim(),
+                telefono: document.getElementById("pedido-telefono").value.trim(),
+                ciudad: document.getElementById("pedido-ciudad").value.trim(),
+                direccion: document.getElementById("pedido-direccion").value.trim(),
+                metodo_pago: document.getElementById("pedido-pago").value,
+                nota: document.getElementById("pedido-nota").value.trim(),
+                estado: "Pendiente",
+                creado_en: new Date().toISOString(),
+                datos_limpiados: false,
+                items: [{
+                    producto_id: prod.id,
+                    nombre: prod.nombre,
+                    cantidad,
+                    precio: precioUnitario
+                }],
+                total: precioUnitario * cantidad
+            };
+
+            pedidos.unshift(nuevoPedido);
+            guardarPedidosLocales();
+
+            formNuevoPedido.reset();
+            formNuevoPedido.hidden = true;
+
+            await cargarProductos();
+            mostrarPedidos();
+            alert(`Pedido #${nuevoPedido.codigo} registrado y stock actualizado.`);
+
+        } catch (error) {
+            console.error("Error registrando pedido:", error);
+            alert("No se pudo registrar el pedido: " + error.message);
+        }
+    });
+
+    btnCerrarDocumento?.addEventListener("click", () => {
+        if (modalDocumento) modalDocumento.hidden = true;
+    });
+
+    btnCopiarDocumento?.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(textoDocumentoActual);
+            alert("Copiado al portapapeles.");
+        } catch {
+            alert("Selecciona el texto y cópialo manualmente.");
+        }
+    });
+
+    btnImprimirDocumento?.addEventListener("click", () => {
+        const win = window.open("", "_blank", "width=460,height=640");
+        if (!win) {
+            alert("Permite las ventanas emergentes para imprimir.");
+            return;
+        }
+        win.document.write(`
+            <html><head><title>${escapar(tituloDocumento.textContent)}</title>
+            <style>body{font-family:Arial,sans-serif;padding:20px;white-space:pre-wrap;font-size:14px;}</style>
+            </head><body>${escapar(textoDocumentoActual)}<script>window.onload=()=>setTimeout(()=>window.print(),300);<\/script></body></html>
+        `);
+        win.document.close();
+    });
+
+    // ======================================
+    // VENTAS (SEMANA / MES / AÑO) + RANKING
+    // ======================================
+
+    function obtenerInicioPeriodo(tipo) {
+        const ahora = new Date();
+        if (tipo === "semana") {
+            const inicio = new Date(ahora);
+            const dia = inicio.getDay() || 7;
+            inicio.setDate(inicio.getDate() - (dia - 1));
+            inicio.setHours(0, 0, 0, 0);
+            return inicio.getTime();
+        }
+        if (tipo === "mes") {
+            return new Date(ahora.getFullYear(), ahora.getMonth(), 1).getTime();
+        }
+        if (tipo === "anio") {
+            return new Date(ahora.getFullYear(), 0, 1).getTime();
+        }
+        return 0;
+    }
+
+    function actualizarMetricasYRanking() {
+        const elVentasSemana = document.getElementById("ventas-semana");
+        const elPedidosSemana = document.getElementById("pedidos-semana");
+        const elVentasMes = document.getElementById("ventas-mes");
+        const elPedidosMes = document.getElementById("pedidos-mes");
+        const elVentasAnio = document.getElementById("ventas-anio");
+        const elPedidosAnio = document.getElementById("pedidos-anio");
+
+        const inicioSemana = obtenerInicioPeriodo("semana");
+        const inicioMes = obtenerInicioPeriodo("mes");
+        const inicioAnio = obtenerInicioPeriodo("anio");
+
+        let totalSemana = 0, cantSemana = 0;
+        let totalMes = 0, cantMes = 0;
+        let totalAnio = 0, cantAnio = 0;
+
+        pedidos.forEach(ped => {
+            const ms = new Date(ped.creado_en || 0).getTime();
+            const monto = Number(ped.total) || 0;
+            if (ms >= inicioSemana) { totalSemana += monto; cantSemana++; }
+            if (ms >= inicioMes) { totalMes += monto; cantMes++; }
+            if (ms >= inicioAnio) { totalAnio += monto; cantAnio++; }
+        });
+
+        if (elVentasSemana) elVentasSemana.textContent = formatearPrecio(totalSemana);
+        if (elPedidosSemana) elPedidosSemana.textContent = `${cantSemana} pedido(s)`;
+        if (elVentasMes) elVentasMes.textContent = formatearPrecio(totalMes);
+        if (elPedidosMes) elPedidosMes.textContent = `${cantMes} pedido(s)`;
+        if (elVentasAnio) elVentasAnio.textContent = formatearPrecio(totalAnio);
+        if (elPedidosAnio) elPedidosAnio.textContent = `${cantAnio} pedido(s)`;
+
+        const periodoSel = filtroPeriodoRanking?.value || "mes";
+        const desdeMs = obtenerInicioPeriodo(periodoSel);
+
+        const vendidosPorProd = new Map();
+        pedidos.forEach(ped => {
+            const ms = new Date(ped.creado_en || 0).getTime();
+            if (ms < desdeMs) return;
+            (ped.items || []).forEach(item => {
+                const key = String(item.producto_id || item.nombre);
+                const actual = vendidosPorProd.get(key) || { unidades: 0, ingresos: 0 };
+                const cant = Number(item.cantidad) || 0;
+                const prec = Number(item.precio) || 0;
+                actual.unidades += cant;
+                actual.ingresos += cant * prec;
+                vendidosPorProd.set(key, actual);
+            });
+        });
+
+        const estadisticas = productos.map(p => {
+            const stat = vendidosPorProd.get(String(p.id)) || { unidades: 0, ingresos: 0 };
+            return {
+                id: p.id,
+                nombre: p.nombre,
+                stock: Number(p.existencias) || 0,
+                unidades: stat.unidades,
+                ingresos: stat.ingresos
+            };
+        });
+
+        const ordenadosDesc = [...estadisticas].sort((a, b) => b.unidades - a.unidades);
+        const estrella = ordenadosDesc[0];
+
+        const elEstrellaNombre = document.getElementById("producto-estrella-nombre");
+        const elEstrellaMetricas = document.getElementById("producto-estrella-metricas");
+        const elTopMasVendidos = document.getElementById("top-mas-vendidos");
+        const elPorImpulsar = document.getElementById("lista-por-impulsar");
+
+        if (estrella && estrella.unidades > 0) {
+            if (elEstrellaNombre) elEstrellaNombre.textContent = estrella.nombre;
+            if (elEstrellaMetricas) {
+                elEstrellaMetricas.textContent = `${estrella.unidades} unidad(es) vendida(s) · ${formatearPrecio(estrella.ingresos)}`;
+            }
+        } else {
+            if (elEstrellaNombre) elEstrellaNombre.textContent = "Sin ventas en el período";
+            if (elEstrellaMetricas) elEstrellaMetricas.textContent = "0 unidades · $ 0";
+        }
+
+        if (elTopMasVendidos) {
+            const top5 = ordenadosDesc.filter(x => x.unidades > 0).slice(0, 5);
+            elTopMasVendidos.innerHTML = top5.length
+                ? `<ul>${top5.map(x => `<li><strong>${escapar(x.nombre)}</strong> — ${x.unidades} uds (${formatearPrecio(x.ingresos)})</li>`).join("")}</ul>`
+                : `<p class="mensaje-admin">Aún no hay ventas registradas en este rango.</p>`;
+        }
+
+        if (elPorImpulsar) {
+            const impulsar = [...estadisticas]
+                .sort((a, b) => a.unidades - b.unidades || b.stock - a.stock)
+                .slice(0, 6);
+
+            elPorImpulsar.innerHTML = impulsar.length
+                ? `<ul>${impulsar.map(x => `<li><strong>${escapar(x.nombre)}</strong> — ${x.unidades} venta(s) · Stock: ${x.stock}</li>`).join("")}</ul>`
+                : `<p class="mensaje-admin">Sin productos para mostrar.</p>`;
+        }
+    }
+
+    filtroPeriodoRanking?.addEventListener("change", actualizarMetricasYRanking);
+
+    // ======================================
+    // FORMATO DE PRECIO Y PROTECCIÓN HTML
+    // ======================================
+
+    function formatearPrecio(valor) {
+        return "$ " + Number(valor || 0).toLocaleString("es-CO");
+    }
+
+    function escapar(valor) {
+        return String(valor ?? "").replace(/[&<>"']/g, caracter => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        })[caracter]);
+    }
+
+    // ======================================
+    // PREVISUALIZAR FOTOGRAFÍAS
+    // ======================================
+
+    function mostrarVistaPrincipal() {
+        if (!vistaPrincipal || !imagenPrincipal) return;
+        const archivo = imagenPrincipal.files?.[0];
+        vistaPrincipal.innerHTML = "";
+        if (!archivo) return;
+
+        const imagen = document.createElement("img");
+        imagen.src = URL.createObjectURL(archivo);
+        imagen.alt = "Fotografía principal";
+        imagen.style.maxWidth = "150px";
+        imagen.style.maxHeight = "150px";
+        imagen.style.objectFit = "contain";
+        vistaPrincipal.appendChild(imagen);
+    }
+
+    function mostrarVistasAdicionales() {
+        if (!vistaAdicionales || !imagenesAdicionales) return;
+        const archivos = Array.from(imagenesAdicionales.files || []);
+        vistaAdicionales.innerHTML = "";
+
+        if (archivos.length > MAX_IMAGENES_ADICIONALES) {
+            imagenesAdicionales.value = "";
+            alert("Solo puedes seleccionar dos fotografías adicionales.");
+            return;
+        }
+
+        archivos.forEach((archivo, indice) => {
+            const imagen = document.createElement("img");
+            imagen.src = URL.createObjectURL(archivo);
+            imagen.alt = `Fotografía adicional ${indice + 1}`;
+            imagen.style.maxWidth = "120px";
+            imagen.style.maxHeight = "120px";
+            imagen.style.objectFit = "contain";
+            vistaAdicionales.appendChild(imagen);
+        });
+    }
+
+    imagenPrincipal?.addEventListener("change", mostrarVistaPrincipal);
+    imagenesAdicionales?.addEventListener("change", mostrarVistasAdicionales);
+
+    // ======================================
+    // VALIDAR Y SUBIR FOTOGRAFÍAS
+    // ======================================
+
+    function validarImagen(archivo) {
+        const tiposPermitidos = ["image/jpeg", "image/png", "image/webp"];
+        if (!tiposPermitidos.includes(archivo.type)) {
+            throw new Error("Solo se permiten imágenes JPG, PNG o WEBP.");
+        }
+        if (archivo.size > MAX_TAMANO_IMAGEN) {
+            throw new Error("Cada fotografía debe pesar máximo 5 MB.");
+        }
+    }
+
+    async function subirImagen(archivo) {
+        validarImagen(archivo);
+
+        const extension = archivo.name
+            .split(".")
+            .pop()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+
+        const nombreArchivo = `${crypto.randomUUID()}.${extension}`;
+        const ruta = `productos/${nombreArchivo}`;
+
+        const { error } = await db.storage
+            .from(BUCKET)
+            .upload(ruta, archivo, {
+                cacheControl: "3600",
+                upsert: false,
+                contentType: archivo.type
+            });
+
+        if (error) throw error;
+
+        const { data } = db.storage
+            .from(BUCKET)
+            .getPublicUrl(ruta);
+
+        return { ruta, url: data.publicUrl };
+    }
+
+    async function limpiarImagenesSubidas(rutas) {
+        if (!rutas.length) return;
+        const { error } = await db.storage
+            .from(BUCKET)
+            .remove(rutas);
+
+        if (error) {
+            console.error("No se pudieron limpiar las imágenes:", error);
+        }
+    }
+
+    // ======================================
+    // ABRIR / CERRAR FORMULARIO DE PRODUCTO
+    // ======================================
+
+    function abrirFormularioProducto() {
+        productoEnEdicion = null;
+        botonGuardar.textContent = "GUARDAR PRODUCTO";
+        formulario.reset();
+
+        document.getElementById("producto-stock").value = 0;
+        document.getElementById("producto-stock-minimo").value = 2;
+        document.getElementById("producto-activo").checked = true;
+        document.getElementById("producto-publicado").checked = false;
+        if (productoDestacado) productoDestacado.checked = false;
+        if (productoNovedad) productoNovedad.checked = false;
+
+        imagenPrincipal.value = "";
+        imagenesAdicionales.value = "";
+        vistaPrincipal.innerHTML = "";
+        vistaAdicionales.innerHTML = "";
+        mensaje.textContent = "";
+
+        modal.hidden = false;
+    }
+
+    botonNuevo?.addEventListener("click", abrirFormularioProducto);
+
+    function cerrarFormularioProducto() {
+        modal.hidden = true;
+    }
+
+    botonCerrar?.addEventListener("click", cerrarFormularioProducto);
+    botonCancelar?.addEventListener("click", cerrarFormularioProducto);
+
+    formulario.addEventListener("submit", async evento => {
+        evento.preventDefault();
+        const rutasSubidas = [];
+
+        mensaje.style.color = "#A34E43";
+        mensaje.textContent = "";
+
+        botonGuardar.disabled = true;
+        botonGuardar.textContent = productoEnEdicion
+            ? "ACTUALIZANDO..."
+            : "GUARDANDO...";
+
+        try {
+            const archivoPrincipal = imagenPrincipal.files?.[0];
+            const archivosAdicionales = Array.from(imagenesAdicionales.files || []);
+
+            if (!productoEnEdicion && !archivoPrincipal) {
+                throw new Error("Selecciona la fotografía principal.");
+            }
+
+            if (archivosAdicionales.length > 2) {
+                throw new Error("Solo puedes subir dos fotografías adicionales.");
+            }
+
+            const categoriaId = document.getElementById("producto-categoria").value;
+            const proveedor = document.getElementById("producto-proveedor").value;
+
+            if (!proveedor) {
+                throw new Error("Selecciona un proveedor.");
+            }
+            if (!categoriaId) {
+                throw new Error("Selecciona una categoría.");
+            }
+
+            const costo = Number(document.getElementById("producto-costo").value);
+            const precio = Number(document.getElementById("producto-precio").value);
+            const existencias = Number(document.getElementById("producto-stock").value);
+            const stockMinimo = Number(document.getElementById("producto-stock-minimo").value);
+
+            if (
+                !Number.isFinite(costo) ||
+                !Number.isFinite(precio) ||
+                !Number.isInteger(existencias) ||
+                !Number.isInteger(stockMinimo) ||
+                costo < 0 ||
+                precio < 0 ||
+                existencias < 0 ||
+                stockMinimo < 0
+            ) {
+                throw new Error("Revisa los costos, precios y cantidades.");
+            }
+
+            let imagenUrl = productoEnEdicion?.imagen_url || null;
+
+            if (archivoPrincipal) {
+                mensaje.textContent = "Subiendo fotografía principal...";
+                const principal = await subirImagen(archivoPrincipal);
+                rutasSubidas.push(principal.ruta);
+                imagenUrl = principal.url;
+            }
+
+            let urlsAdicionales = Array.isArray(productoEnEdicion?.imagenes_adicionales)
+                ? [...productoEnEdicion.imagenes_adicionales]
+                : [];
+
+            if (archivosAdicionales.length > 0) {
+                urlsAdicionales = [];
+                for (let i = 0; i < archivosAdicionales.length; i++) {
+                    mensaje.textContent = `Subiendo fotografía adicional ${i + 1}...`;
+                    const resultado = await subirImagen(archivosAdicionales[i]);
+                    rutasSubidas.push(resultado.ruta);
+                    urlsAdicionales.push(resultado.url);
+                }
+            }
+
+            const activo =
+                document.getElementById("producto-activo").checked &&
+                document.getElementById("producto-publicado").checked;
+
+            const datosProducto = {
+                nombre: document.getElementById("producto-nombre").value.trim(),
+                descripcion: document.getElementById("producto-descripcion").value.trim(),
+                categoria_id: categoriaId,
+                proveedor: proveedor,
+                costo_compra: costo,
+                precio_venta: precio,
+                existencias: existencias,
+                stock_minimo: stockMinimo,
+                codigo_barras: document.getElementById("producto-codigo").value.trim() || null,
+                imagen_url: imagenUrl,
+                imagenes_adicionales: urlsAdicionales,
+                activo: activo,
+                es_novedad: productoNovedad?.checked ?? false,
+                es_destacado: productoDestacado?.checked ?? false,
+                en_oferta: productoEnEdicion?.en_oferta ?? false
+            };
+
+            mensaje.textContent = productoEnEdicion
+                ? "Actualizando producto..."
+                : "Guardando producto...";
+
+            let resultado;
+
+            if (productoEnEdicion) {
+                resultado = await db
+                    .from("productos")
+                    .update(datosProducto)
+                    .eq("id", productoEnEdicion.id);
+            } else {
+                resultado = await db
+                    .from("productos")
+                    .insert([datosProducto]);
+            }
+
+            if (resultado.error) {
+                throw resultado.error;
+            }
+
+            if (datosProducto.es_destacado) {
+                let consulta = db
+                    .from("productos")
+                    .update({ es_destacado: false })
+                    .eq("es_destacado", true);
+
+                if (productoEnEdicion) {
+                    consulta = consulta.neq("id", productoEnEdicion.id);
+                }
+
+                const { error: errorDestacados } = await consulta;
+                if (errorDestacados) throw errorDestacados;
+            }
+
+            mensaje.style.color = "#394E3C";
+            mensaje.textContent = productoEnEdicion
+                ? "¡Producto actualizado correctamente!"
+                : "¡Producto guardado correctamente!";
+
+            productoEnEdicion = null;
+            await cargarProductos();
+
+            formulario.reset();
+            imagenPrincipal.value = "";
+            imagenesAdicionales.value = "";
+            vistaPrincipal.innerHTML = "";
+            vistaAdicionales.innerHTML = "";
+
+            setTimeout(() => {
+                cerrarFormularioProducto();
+            }, 1200);
+
+        } catch (error) {
+            console.error("Error guardando producto:", error);
+            await limpiarImagenesSubidas(rutasSubidas);
+            mensaje.style.color = "#A34E43";
+            mensaje.textContent = "No se pudo guardar: " + error.message;
+        } finally {
+            botonGuardar.disabled = false;
+            botonGuardar.textContent = "GUARDAR PRODUCTO";
+        }
+    });
+
+    // ======================================
+    // BÚSQUEDA Y FILTROS
+    // ======================================
+
+    buscar?.addEventListener("input", mostrarProductos);
+    filtro?.addEventListener("change", mostrarProductos);
+
+    // ======================================
+    // IMPRIMIR ETIQUETA POS-80C
+    // ======================================
+
+    function imprimirEtiqueta(producto) {
+
+        if (typeof JsBarcode === "undefined") {
+            alert("No se ha cargado el generador de códigos de barras.");
+            return;
+        }
+
+        const codigo = producto.codigo_barras ||
+            ("SH" + producto.id.replace(/-/g, "").substring(0, 10)).toUpperCase();
+
+        const ventana = window.open("", "_blank", "width=420,height=650");
+
+        if (!ventana) {
+            alert("Permite las ventanas emergentes para imprimir.");
+            return;
+        }
+
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+
+        try {
+            JsBarcode(svg, codigo, {
+                format: "CODE128",
+                width: 2,
+                height: 48,
+                displayValue: true,
+                fontSize: 13,
+                margin: 2
+            });
+        } catch (error) {
+            ventana.close();
+            alert("No se pudo generar el código de barras.");
+            return;
+        }
+
+        const codigoSVG = svg.outerHTML;
+
+        ventana.document.write(`
+            <!DOCTYPE html>
+            <html lang="es">
+            <head>
+                <meta charset="UTF-8">
+                <title>Etiqueta Skenzi Home</title>
+                <style>
+                    @page { size: 80mm auto; margin: 3mm; }
+                    * { box-sizing: border-box; }
+                    body { width: 74mm; margin: 0 auto; padding: 3mm 0; color: #111; font-family: Arial, sans-serif; text-align: center; }
+                    .marca { font-size: 17px; font-weight: bold; letter-spacing: 2px; }
+                    .producto { font-size: 15px; font-weight: bold; margin: 10px 0 6px; overflow-wrap: anywhere; }
+                    .referencia { font-size: 11px; margin-bottom: 8px; }
+                    .precio { font-size: 25px; font-weight: bold; margin: 8px 0; }
+                    .barcode { width: 100%; height: auto; max-height: 65px; }
+                    .pie { font-size: 10px; margin-top: 8px; }
+                    @media screen { body { padding: 15px; } }
+                </style>
+            </head>
+            <body>
+                <div class="marca">SKENZI HOME</div>
+                <div class="producto">${escapar(producto.nombre)}</div>
+                <div class="referencia">Ref: ${escapar(codigo)}</div>
+                <div class="precio">${formatearPrecio(producto.precio_venta)}</div>
+                ${codigoSVG}
+                <div class="pie">Gracias por tu compra</div>
+                <script>
+                    window.onload = function() {
+                        setTimeout(function() { window.print(); }, 500);
+                    };
+                <\/script>
+            </body>
+            </html>
+        `);
+
+        ventana.document.close();
+    }
+
+    // ======================================
+    // INICIAR PANEL
+    // ======================================
+
+    try {
+        pedidos = leerPedidosLocales();
+        purgarDatosClientesAntiguos(false);
+
+        await cargarCategorias();
+        await cargarProductos();
+
+        console.log("Panel administrativo SKENZI HOME iniciado.");
+
+    } catch (error) {
+        console.error("Error iniciando panel:", error);
+        lista.innerHTML = `
+            <p class="mensaje-admin">
+                No se pudo iniciar el panel:
+                ${escapar(error.message)}
+            </p>
+        `;
+    }
+}
