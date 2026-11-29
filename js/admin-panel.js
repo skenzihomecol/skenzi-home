@@ -1064,4 +1064,500 @@ async function iniciarPanel() {
         const filtrados = pedidos.filter(ped => {
             const coincideTexto =
                 !texto ||
-                String(ped.codigo ||
+                String(ped.codigo || "").toLowerCase().includes(texto) ||
+                String(ped.cliente || "").toLowerCase().includes(texto) ||
+                String(ped.telefono || "").toLowerCase().includes(texto);
+
+            const coincideEstado =
+                !estadoFiltro ||
+                normalizarEstadoDB(ped.estado) === normalizarEstadoDB(estadoFiltro);
+
+            return coincideTexto && coincideEstado;
+        });
+
+        if (!filtrados.length) {
+            listaPedidosEl.innerHTML = `
+                <p class="mensaje-admin">
+                    No hay pedidos registrados para mostrar.
+                </p>
+            `;
+            return;
+        }
+
+        listaPedidosEl.innerHTML = filtrados.map(ped => {
+            const itemsTexto = (ped.items || [])
+                .map(i => `${escapar(i.nombre)} x${Number(i.cantidad) || 1}`)
+                .join(", ") || "Productos Skenzi Home";
+            const estadoActual = normalizarEstadoDB(ped.estado);
+
+            return `
+                <article class="producto-admin-card pedido-card">
+                    <div class="producto-admin-info">
+                        <div>
+                            <strong>Pedido #${escapar(ped.codigo)}</strong>
+                            <span class="badge-estado">${escapar(formatearEstadoUI(estadoActual))}</span>
+                            ${ped.datos_limpiados ? `<small> · Datos cliente borrados (&gt;48h)</small>` : `<small> · ${escapar(new Date(ped.creado_en).toLocaleString("es-CO"))}</small>`}
+                            <h3>${escapar(ped.cliente)} · ${escapar(ped.telefono)}</h3>
+                            <p>${escapar(ped.direccion)}${ped.barrio ? ` · ${escapar(ped.barrio)}` : ""} (${escapar(ped.ciudad)})</p>
+                            <p><strong>Productos:</strong> ${itemsTexto}</p>
+                            <strong>Total: ${formatearPrecio(ped.total)}</strong>
+                        </div>
+                    </div>
+
+                    <div class="acciones-producto-admin">
+                        <select class="select-estado-pedido" data-id="${escapar(ped.id)}">
+                            ${ESTADOS_VALIDOS_DB.map(est => `
+                                <option value="${est}" ${estadoActual === est ? "selected" : ""}>${escapar(ETIQUETAS_ESTADO[est])}</option>
+                            `).join("")}
+                        </select>
+
+                        <button type="button" class="btn-rotulo" data-id="${escapar(ped.id)}">
+                            Rótulo envío
+                        </button>
+
+                        <button type="button" class="btn-recibo" data-id="${escapar(ped.id)}">
+                            Recibo
+                        </button>
+                    </div>
+                </article>
+            `;
+        }).join("");
+
+        listaPedidosEl.querySelectorAll(".select-estado-pedido").forEach(sel => {
+            sel.addEventListener("change", () => {
+                actualizarEstadoPedido(sel.dataset.id, sel.value);
+            });
+        });
+
+        listaPedidosEl.querySelectorAll(".btn-rotulo").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const ped = pedidos.find(item => String(item.id) === String(btn.dataset.id));
+                if (ped) abrirDocumentoPedido(ped, "rotulo");
+            });
+        });
+
+        listaPedidosEl.querySelectorAll(".btn-recibo").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const ped = pedidos.find(item => String(item.id) === String(btn.dataset.id));
+                if (ped) abrirDocumentoPedido(ped, "recibo");
+            });
+        });
+    }
+
+    // Registro manual de pedido desde el panel
+    btnToggleNuevoPedido?.addEventListener("click", () => {
+        if (!formNuevoPedido) return;
+        formNuevoPedido.hidden = !formNuevoPedido.hidden;
+    });
+
+    btnCancelarPedido?.addEventListener("click", () => {
+        if (!formNuevoPedido) return;
+        formNuevoPedido.reset();
+        formNuevoPedido.hidden = true;
+    });
+
+    formNuevoPedido?.addEventListener("submit", async evento => {
+        evento.preventDefault();
+
+        const cliente = document.getElementById("pedido-cliente")?.value.trim() || "";
+        const telefono = document.getElementById("pedido-telefono")?.value.trim() || "";
+        const ciudad = document.getElementById("pedido-ciudad")?.value.trim() || "Cali";
+        const direccion = document.getElementById("pedido-direccion")?.value.trim() || "";
+        const productoId = document.getElementById("pedido-producto")?.value || "";
+        const cantidad = Math.max(1, Math.floor(Number(document.getElementById("pedido-cantidad")?.value) || 1));
+        const metodoPagoRaw = document.getElementById("pedido-pago")?.value || "Contraentrega";
+        const metodoPagoDB = normalizarMetodoPagoDB(metodoPagoRaw);
+        const nota = document.getElementById("pedido-nota")?.value.trim() || "";
+
+        const prod = productos.find(item => String(item.id) === String(productoId));
+        if (!cliente || !telefono || !ciudad || !direccion || !prod) {
+            alert("Completa todos los campos obligatorios y selecciona un producto.");
+            return;
+        }
+
+        const precioUnitario = Number(prod.precio_venta) || 0;
+        const costoUnitario = Number(prod.costo_compra) || 0;
+        const subtotal = precioUnitario * cantidad;
+        const total = subtotal;
+        const codigo = "SK-" + String(Date.now()).slice(-6);
+
+        let nuevoId = codigo;
+
+        try {
+            const { data: ventaInsertada, error: ventaError } = await db
+                .from("ventas")
+                .insert([{
+                    codigo,
+                    canal: "admin",
+                    cliente_nombre: cliente,
+                    cliente_telefono: telefono,
+                    ciudad,
+                    direccion,
+                    observaciones: nota || null,
+                    metodo_pago: metodoPagoDB,
+                    estado_pedido: "confirmado",
+                    subtotal,
+                    costo_envio: 0,
+                    total
+                }])
+                .select("id")
+                .single();
+
+            if (!ventaError && ventaInsertada?.id) {
+                nuevoId = ventaInsertada.id;
+                await db.from("detalles_venta").insert([{
+                    venta_id: ventaInsertada.id,
+                    producto_id: prod.id,
+                    nombre_producto: prod.nombre,
+                    cantidad,
+                    precio_unitario: precioUnitario,
+                    costo_unitario: costoUnitario
+                }]);
+            }
+        } catch (err) {
+            console.warn("Pedido guardado localmente; error al enviar a Supabase:", err);
+        }
+
+        pedidos.unshift({
+            id: String(nuevoId),
+            codigo,
+            origen: "admin",
+            estado: "confirmado",
+            creado_en: new Date().toISOString(),
+            datos_limpiados: false,
+            cliente,
+            telefono,
+            ciudad,
+            barrio: "",
+            direccion,
+            nota,
+            metodo_pago: metodoPagoDB,
+            subtotal,
+            domicilio: 0,
+            total,
+            items: [{
+                producto_id: prod.id,
+                nombre: prod.nombre,
+                cantidad,
+                precio: precioUnitario
+            }]
+        });
+
+        guardarPedidosLocales();
+        formNuevoPedido.reset();
+        formNuevoPedido.hidden = true;
+        mostrarNotificacionesTienda();
+        mostrarPedidos();
+        actualizarMetricasYRanking();
+        alert(`Pedido #${codigo} registrado.`);
+    });
+
+    // Rótulo de envío para impresora térmica de 80 mm
+    function construirTextoRotulo(ped) {
+        const items = (ped.items || [])
+            .map(i => `${i.nombre} x${Number(i.cantidad) || 1}`)
+            .join(", ");
+
+        return [
+            "SKENZI HOME · ENVÍO",
+            "Tel/WA: 3137541978 | Cali",
+            `Pedido: #${ped.codigo}`,
+            `Para: ${ped.cliente}`,
+            ped.telefono && ped.telefono !== "—" ? `Cel: ${ped.telefono}` : "",
+            `Ciudad/Barrio: ${ped.ciudad || "Cali"}${ped.barrio ? " - " + ped.barrio : ""}`,
+            ped.direccion && ped.direccion !== "—" ? `Dir: ${ped.direccion}` : "",
+            ped.nota ? `Nota: ${ped.nota}` : "",
+            `Prod: ${items || "Productos Skenzi Home"}`,
+            `Pago: ${ped.metodo_pago || "Contraentrega"} | Total: ${formatearPrecio(ped.total)}`,
+            "Revisa tu pedido al recibir; ante cualquier novedad escríbenos por WhatsApp."
+        ].filter(Boolean).join("\n");
+    }
+
+    // Recibo de venta para impresora térmica de 80 mm
+    function construirTextoRecibo(ped) {
+        const items = Array.isArray(ped.items) ? ped.items : [];
+        const lineasItems = items.map(i => {
+            const cant = Number(i.cantidad) || 1;
+            const unit = Number(i.precio) || 0;
+            return `- ${i.nombre} (x${cant}) — ${formatearPrecio(cant * unit)}`;
+        });
+
+        const subtotal = Number(ped.subtotal);
+        const domicilio = Number(ped.domicilio) || 0;
+        const total = Number(ped.total) || ((Number.isFinite(subtotal) ? subtotal : 0) + domicilio);
+        const subtotalCalculado = Number.isFinite(subtotal) && subtotal > 0
+            ? subtotal
+            : Math.max(0, total - domicilio);
+
+        return [
+            "SKENZI HOME · RECIBO",
+            `Pedido: #${ped.codigo}`,
+            `Fecha: ${new Date(ped.creado_en).toLocaleString("es-CO")}`,
+            `Cliente: ${ped.cliente}`,
+            `Pago: ${ped.metodo_pago || "Contraentrega"}`,
+            "----------------------",
+            ...(lineasItems.length ? lineasItems : [`Total: ${formatearPrecio(total)}`]),
+            "----------------------",
+            `Subtotal: ${formatearPrecio(subtotalCalculado)}`,
+            domicilio > 0 ? `Domicilio: ${formatearPrecio(domicilio)}` : "",
+            `TOTAL: ${formatearPrecio(total)}`,
+            "Conserve este recibo para cambios y garantías"
+        ].filter(Boolean).join("\n");
+    }
+
+    function abrirDocumentoPedido(ped, tipo) {
+        if (!modalDocumento || !contenidoDocumento) return;
+
+        if (tipo === "rotulo") {
+            etiquetaDocumento.textContent = "RÓTULO DE ENVÍO";
+            tituloDocumentoActual = `Pedido #${ped.codigo}`;
+            tituloDocumento.textContent = tituloDocumentoActual;
+            textoDocumentoActual = construirTextoRotulo(ped);
+        } else {
+            etiquetaDocumento.textContent = "RECIBO DE VENTA";
+            tituloDocumentoActual = `Recibo #${ped.codigo}`;
+            tituloDocumento.textContent = tituloDocumentoActual;
+            textoDocumentoActual = construirTextoRecibo(ped);
+        }
+
+        contenidoDocumento.innerHTML = `<pre class="texto-documento">${escapar(textoDocumentoActual)}</pre>`;
+        modalDocumento.hidden = false;
+    }
+
+    function imprimirTextoEnVentana(textoPlano, tituloVentana = "Documento") {
+        const ventana = window.open("", "_blank", "width=420,height=640");
+        if (!ventana) return;
+
+        const lineas = String(textoPlano || "").split("\n");
+        const esRecibo = lineas.some(l => l.includes("SKENZI HOME · RECIBO"));
+
+        const lineasHtml = lineas.map(linea => {
+            if (esRecibo && linea.trim() === "Conserve este recibo para cambios y garantías") {
+                return `<div class="pie-garantia">${escapar(linea)}</div>`;
+            }
+            return `<div class="linea-doc">${escapar(linea)}</div>`;
+        }).join("");
+
+        ventana.document.write(`
+            <!DOCTYPE html>
+            <html lang="es">
+            <head>
+                <meta charset="UTF-8">
+                <title>${escapar(tituloVentana)}</title>
+                <style>
+                    @page { margin: 4mm; }
+                    body {
+                        font-family: "Courier New", Courier, monospace;
+                        font-size: 12px;
+                        line-height: 1.35;
+                        color: #000;
+                        width: 72mm;
+                        margin: 0 auto;
+                        padding: 2mm 0;
+                    }
+                    .linea-doc { white-space: pre-wrap; word-break: break-word; }
+                    .pie-garantia {
+                        margin-top: 8px;
+                        padding-top: 6px;
+                        border-top: 1px dashed #000;
+                        font-size: 11px;
+                        font-weight: bold;
+                        text-align: center;
+                    }
+                </style>
+            </head>
+            <body>
+                ${lineasHtml}
+                <script>
+                    window.onload = () => { window.print(); };
+                <\/script>
+            </body>
+            </html>
+        `);
+        ventana.document.close();
+    }
+
+    btnCerrarDocumento?.addEventListener("click", () => {
+        if (modalDocumento) modalDocumento.hidden = true;
+    });
+
+    btnCopiarDocumento?.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(textoDocumentoActual);
+            alert("Texto copiado al portapapeles.");
+        } catch {
+            alert("No se pudo copiar automáticamente.");
+        }
+    });
+
+    btnImprimirDocumento?.addEventListener("click", () => {
+        imprimirTextoEnVentana(textoDocumentoActual, tituloDocumentoActual);
+    });
+
+    btnImprimirFormularioPedido?.addEventListener("click", () => {
+        window.print();
+    });
+
+    btnLimpiarExpirados?.addEventListener("click", () => {
+        purgarDatosClientesAntiguos(true);
+    });
+
+    buscarPedido?.addEventListener("input", mostrarPedidos);
+    filtroEstadoPedido?.addEventListener("change", mostrarPedidos);
+
+    // ======================================
+    // VENTAS POR PERÍODO Y RENDIMIENTO
+    // ======================================
+
+    function obtenerInicioPeriodo(periodo, ahoraMs) {
+        const ahora = new Date(ahoraMs);
+        if (periodo === "semana") {
+            const dia = ahora.getDay();
+            const diffLunes = (dia + 6) % 7;
+            const inicio = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() - diffLunes);
+            return inicio.getTime();
+        }
+        if (periodo === "mes") {
+            return new Date(ahora.getFullYear(), ahora.getMonth(), 1).getTime();
+        }
+        if (periodo === "anio") {
+            return new Date(ahora.getFullYear(), 0, 1).getTime();
+        }
+        return 0;
+    }
+
+    function actualizarMetricasYRanking() {
+        const ventasSemanaEl = document.getElementById("ventas-semana");
+        const pedidosSemanaEl = document.getElementById("pedidos-semana");
+        const ventasMesEl = document.getElementById("ventas-mes");
+        const pedidosMesEl = document.getElementById("pedidos-mes");
+        const ventasAnioEl = document.getElementById("ventas-anio");
+        const pedidosAnioEl = document.getElementById("pedidos-anio");
+        const estrellaNombreEl = document.getElementById("producto-estrella-nombre");
+        const estrellaMetricasEl = document.getElementById("producto-estrella-metricas");
+        const topMasVendidosEl = document.getElementById("top-mas-vendidos");
+        const listaPorImpulsarEl = document.getElementById("lista-por-impulsar");
+
+        if (!ventasSemanaEl && !topMasVendidosEl) return;
+
+        const pedidosValidos = pedidos.filter(p => normalizarEstadoDB(p.estado) !== "cancelado");
+        const ahoraMs = Date.now();
+        const inicioSemana = obtenerInicioPeriodo("semana", ahoraMs);
+        const inicioMes = obtenerInicioPeriodo("mes", ahoraMs);
+        const inicioAnio = obtenerInicioPeriodo("anio", ahoraMs);
+
+        const sumarPeriodo = desdeMs => {
+            const listaPeriodo = pedidosValidos.filter(p => {
+                const ms = new Date(p.creado_en || 0).getTime();
+                return Number.isFinite(ms) && ms >= desdeMs;
+            });
+            const monto = listaPeriodo.reduce((acc, p) => acc + (Number(p.total) || 0), 0);
+            return { monto, cantidad: listaPeriodo.length };
+        };
+
+        const sem = sumarPeriodo(inicioSemana);
+        const mes = sumarPeriodo(inicioMes);
+        const anio = sumarPeriodo(inicioAnio);
+
+        if (ventasSemanaEl) ventasSemanaEl.textContent = formatearPrecio(sem.monto);
+        if (pedidosSemanaEl) pedidosSemanaEl.textContent = `${sem.cantidad} pedido(s)`;
+        if (ventasMesEl) ventasMesEl.textContent = formatearPrecio(mes.monto);
+        if (pedidosMesEl) pedidosMesEl.textContent = `${mes.cantidad} pedido(s)`;
+        if (ventasAnioEl) ventasAnioEl.textContent = formatearPrecio(anio.monto);
+        if (pedidosAnioEl) pedidosAnioEl.textContent = `${anio.cantidad} pedido(s)`;
+
+        const periodoRanking = filtroPeriodoRanking?.value || "mes";
+        const desdeRanking = obtenerInicioPeriodo(periodoRanking, ahoraMs);
+
+        const pedidosRanking = pedidosValidos.filter(p => {
+            const ms = new Date(p.creado_en || 0).getTime();
+            return Number.isFinite(ms) && ms >= desdeRanking;
+        });
+
+        const ventasPorProducto = new Map();
+
+        pedidosRanking.forEach(ped => {
+            (ped.items || []).forEach(item => {
+                const clave = String(item.producto_id || item.nombre || "").toLowerCase();
+                if (!clave) return;
+                const cant = Number(item.cantidad) || 1;
+                const ingreso = (Number(item.precio) || 0) * cant;
+                const actual = ventasPorProducto.get(clave) || {
+                    nombre: item.nombre || "Producto",
+                    unidades: 0,
+                    ingresos: 0
+                };
+                actual.unidades += cant;
+                actual.ingresos += ingreso;
+                ventasPorProducto.set(clave, actual);
+            });
+        });
+
+        const rankingOrdenado = Array.from(ventasPorProducto.values())
+            .sort((a, b) => b.unidades - a.unidades || b.ingresos - a.ingresos);
+
+        if (estrellaNombreEl && estrellaMetricasEl) {
+            if (rankingOrdenado.length) {
+                estrellaNombreEl.textContent = rankingOrdenado[0].nombre;
+                estrellaMetricasEl.textContent = `${rankingOrdenado[0].unidades} unidades · ${formatearPrecio(rankingOrdenado[0].ingresos)}`;
+            } else {
+                estrellaNombreEl.textContent = "Sin ventas aún";
+                estrellaMetricasEl.textContent = "0 unidades · $0";
+            }
+        }
+
+        if (topMasVendidosEl) {
+            if (!rankingOrdenado.length) {
+                topMasVendidosEl.innerHTML = `<p class="mensaje-admin">Sin ventas en este período.</p>`;
+            } else {
+                topMasVendidosEl.innerHTML = `<ul>${rankingOrdenado.slice(0, 5).map(r => `
+                    <li><strong>${escapar(r.nombre)}</strong> — ${r.unidades} ud(s) · ${formatearPrecio(r.ingresos)}</li>
+                `).join("")}</ul>`;
+            }
+        }
+
+        if (listaPorImpulsarEl) {
+            const sinOConPocasVentas = productos
+                .map(prod => {
+                    const stat = ventasPorProducto.get(String(prod.id).toLowerCase())
+                        || ventasPorProducto.get(String(prod.nombre || "").toLowerCase());
+                    return {
+                        nombre: prod.nombre,
+                        unidades: stat ? stat.unidades : 0
+                    };
+                })
+                .sort((a, b) => a.unidades - b.unidades)
+                .slice(0, 5);
+
+            if (!sinOConPocasVentas.length) {
+                listaPorImpulsarEl.innerHTML = `<p class="mensaje-admin">No hay productos registrados.</p>`;
+            } else {
+                listaPorImpulsarEl.innerHTML = `<ul>${sinOConPocasVentas.map(p => `
+                    <li><strong>${escapar(p.nombre)}</strong> — ${p.unidades} venta(s)</li>
+                `).join("")}</ul>`;
+            }
+        }
+    }
+
+    filtroPeriodoRanking?.addEventListener("change", actualizarMetricasYRanking);
+
+    // ======================================
+    // FILTROS DE INVENTARIO E INICIO
+    // ======================================
+
+    buscar?.addEventListener("input", mostrarProductos);
+    filtro?.addEventListener("change", mostrarProductos);
+
+    try {
+        await cargarCategorias();
+    } catch (error) {
+        console.warn("No se pudieron cargar categorías:", error);
+    }
+
+    await cargarProductos();
+    await sincronizarPedidosYNotificaciones();
+    purgarDatosClientesAntiguos(false);
+    mostrarNotificacionesTienda();
+    mostrarPedidos();
+    actualizarMetricasYRanking();
+}
