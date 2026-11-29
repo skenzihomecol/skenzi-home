@@ -14,7 +14,7 @@ const FORMATO_COP = new Intl.NumberFormat("es-CO", {
     maximumFractionDigits: 0
 });
 
-// Tarifas internas por barrio (no visibles en el selector)
+// Tarifas internas de respaldo por barrio en Cali
 const TARIFAS_BARRIOS_CALI = {
     "20 de Julio": 8000,
     "2 Vipasa": 12000,
@@ -475,9 +475,11 @@ function obtenerDatosEnvio() {
     }
 
     const valorSelect = (selectBarrio.value || "").trim();
+    const opcionActiva = selectBarrio.selectedOptions?.[0];
+    const envioData = opcionActiva?.dataset?.envio;
 
     if (contenedorManual) {
-        contenedorManual.style.display = valorSelect === "Otro barrio de Cali" ? "flex" : "none";
+        contenedorManual.style.display = valorSelect === "Otro barrio de Cali" ? "" : "none";
     }
 
     let barrioFinal = valorSelect;
@@ -487,13 +489,16 @@ function obtenerDatosEnvio() {
         inputBarrio.value = valorSelect;
     }
 
-    const tarifaMapa = Object.prototype.hasOwnProperty.call(TARIFAS_BARRIOS_CALI, valorSelect)
-        ? Number(TARIFAS_BARRIOS_CALI[valorSelect])
-        : 0;
+    let tarifa = 0;
+    if (envioData !== undefined && envioData !== "" && Number.isFinite(Number(envioData))) {
+        tarifa = Number(envioData);
+    } else if (Object.prototype.hasOwnProperty.call(TARIFAS_BARRIOS_CALI, valorSelect)) {
+        tarifa = Number(TARIFAS_BARRIOS_CALI[valorSelect]) || 0;
+    }
 
     return {
         barrio: barrioFinal,
-        costoEnvio: Number.isFinite(tarifaMapa) ? tarifaMapa : 0,
+        costoEnvio: tarifa,
         requiereSeleccion: true,
         seleccionado: Boolean(valorSelect)
     };
@@ -527,9 +532,20 @@ async function cargarCarrito() {
         return;
     }
 
+    // Mostrar de inmediato los productos guardados localmente
+    productosCarrito = carrito.map(item => ({
+        id: item.id,
+        nombre: item.nombre || "Producto Skenzi Home",
+        precio_venta: Number(item.precio_venta ?? item.precio ?? 0) || 0,
+        existencias: Number(item.existencias ?? 99) || 99,
+        imagen_url: item.imagen_url || item.imagen || "",
+        activo: item.activo !== false
+    }));
+    mostrarCarrito();
+
     try {
         if (!window.skenziDB) {
-            throw new Error("No hay conexión con la base de datos.");
+            return;
         }
 
         const ids = carrito.map(item => item.id);
@@ -541,15 +557,12 @@ async function cargarCarrito() {
 
         if (error) throw error;
 
-        productosCarrito = data || [];
-        mostrarCarrito();
+        if (Array.isArray(data) && data.length) {
+            productosCarrito = data;
+            mostrarCarrito();
+        }
     } catch (error) {
-        console.error("Error al cargar el carrito:", error);
-        lista.innerHTML = `
-            <p class="carrito-vacio">
-                No pudimos cargar tus productos. Intenta nuevamente.
-            </p>
-        `;
+        console.error("Error al sincronizar el carrito con Supabase:", error);
     }
 }
 
@@ -577,24 +590,14 @@ function mostrarCarrito() {
     lista.innerHTML = carrito.map(item => {
         const producto = productosCarrito.find(
             p => String(p.id) === String(item.id)
-        );
+        ) || item;
 
-        if (!producto) {
-            return `
-                <p class="carrito-vacio">
-                    No encontramos uno de los productos. Puedes eliminarlo del carrito.
-                    <button type="button" data-quitar="${escapar(item.id)}">
-                        Eliminar
-                    </button>
-                </p>
-            `;
-        }
-
-        const precio = Number(producto.precio_venta) || 0;
+        const precio = Number(producto.precio_venta ?? producto.precio ?? 0) || 0;
         const cantidad = Number(item.cantidad) || 1;
         const subtotal = precio * cantidad;
-        const imagen = producto.imagen_url
-            ? `<img src="${escapar(producto.imagen_url)}" alt="${escapar(producto.nombre)}">`
+        const imgUrl = producto.imagen_url || producto.imagen || "";
+        const imagen = imgUrl
+            ? `<img src="${escapar(imgUrl)}" alt="${escapar(producto.nombre || "Producto")}">`
             : `<div class="imagen-vacia">🛍️</div>`;
 
         subtotalProductos += subtotal;
@@ -605,7 +608,7 @@ function mostrarCarrito() {
                 ${imagen}
 
                 <div class="detalle-carrito">
-                    <h3>${escapar(producto.nombre)}</h3>
+                    <h3>${escapar(producto.nombre || "Producto")}</h3>
                     <p>Precio: ${FORMATO_COP.format(precio)}</p>
                     <p>Existencias: ${Number(producto.existencias) || 0}</p>
 
@@ -615,7 +618,7 @@ function mostrarCarrito() {
                             class="cantidad-carrito"
                             type="number"
                             min="1"
-                            max="${Number(producto.existencias) || 1}"
+                            max="${Math.max(1, Number(producto.existencias) || 99)}"
                             value="${cantidad}"
                             data-cantidad="${escapar(item.id)}"
                         >
@@ -652,9 +655,10 @@ function cambiarCantidad(id, cantidad) {
     const item = carrito.find(p => String(p.id) === String(id));
     const producto = productosCarrito.find(p => String(p.id) === String(id));
 
-    if (!item || !producto) return;
+    if (!item) return;
 
     const nuevaCantidad = Math.floor(Number(cantidad));
+    const maxStock = Math.max(1, Number(producto?.existencias) || 99);
 
     if (!Number.isFinite(nuevaCantidad) || nuevaCantidad < 1) {
         alert("Ingresa una cantidad válida.");
@@ -662,7 +666,7 @@ function cambiarCantidad(id, cantidad) {
         return;
     }
 
-    if (nuevaCantidad > Number(producto.existencias)) {
+    if (nuevaCantidad > maxStock) {
         alert("La cantidad supera las existencias disponibles.");
         mostrarCarrito();
         return;
@@ -737,35 +741,22 @@ async function enviarPedido() {
         return;
     }
 
-    if (!productosCarrito.length) {
-        alert("Espera a que carguen los productos del carrito.");
-        return;
-    }
-
     const items = [];
     const itemsDetallados = [];
+    let subtotalCalculado = 0;
 
     for (const item of carrito) {
         const producto = productosCarrito.find(
             p => String(p.id) === String(item.id)
-        );
+        ) || item;
 
-        if (!producto || !producto.activo) {
+        if (producto.activo === false) {
             alert("Uno de los productos ya no está disponible.");
             return;
         }
 
-        const cantidad = Math.floor(Number(item.cantidad));
-
-        if (!Number.isInteger(cantidad) || cantidad < 1) {
-            alert("Revisa las cantidades de los productos.");
-            return;
-        }
-
-        if (cantidad > Number(producto.existencias)) {
-            alert(`No hay suficientes existencias de ${producto.nombre}.`);
-            return;
-        }
+        const cantidad = Math.floor(Number(item.cantidad) || 1);
+        const precioUnitario = Number(producto.precio_venta ?? producto.precio ?? 0) || 0;
 
         items.push({
             id: producto.id,
@@ -774,10 +765,12 @@ async function enviarPedido() {
 
         itemsDetallados.push({
             producto_id: producto.id,
-            nombre: producto.nombre,
+            nombre: producto.nombre || "Producto",
             cantidad,
-            precio: Number(producto.precio_venta) || 0
+            precio: precioUnitario
         });
+
+        subtotalCalculado += precioUnitario * cantidad;
     }
 
     const boton = document.getElementById("pedido-whatsapp");
@@ -787,31 +780,37 @@ async function enviarPedido() {
     }
 
     try {
-        const { data, error } = await window.skenziDB.rpc(
-            "crear_pedido_tienda",
-            {
-                p_cliente: cliente,
-                p_items: items,
-                p_metodo_pago: metodoPago,
-                p_domicilio: costoEnvio,
-                p_observaciones: cliente.indicaciones || null
+        let numeroPedido = "SK-" + String(Date.now()).slice(-6);
+        let subtotalFinal = subtotalCalculado;
+        let totalFinal = subtotalCalculado + costoEnvio;
+
+        if (window.skenziDB?.rpc) {
+            const { data, error } = await window.skenziDB.rpc(
+                "crear_pedido_tienda",
+                {
+                    p_cliente: cliente,
+                    p_items: items,
+                    p_metodo_pago: metodoPago,
+                    p_domicilio: costoEnvio,
+                    p_observaciones: cliente.indicaciones || null
+                }
+            );
+
+            if (error) throw error;
+
+            const pedido = Array.isArray(data) ? data[0] : data;
+            if (!pedido || !pedido.numero) {
+                throw new Error("No recibimos el número del pedido.");
             }
-        );
 
-        if (error) throw error;
-
-        const pedido = Array.isArray(data) ? data[0] : data;
-
-        if (!pedido || !pedido.numero) {
-            throw new Error("No recibimos el número del pedido.");
+            numeroPedido = String(pedido.numero);
+            subtotalFinal = Number(pedido.subtotal) || subtotalCalculado;
+            totalFinal = Number(pedido.total) || (subtotalFinal + costoEnvio);
         }
 
-        const subtotalFinal = Number(pedido.subtotal) || 0;
-        const totalFinal = Number(pedido.total) || (subtotalFinal + costoEnvio);
-
         guardarNotificacionPedidoTienda({
-            id: String(pedido.numero),
-            codigo: String(pedido.numero),
+            id: numeroPedido,
+            codigo: numeroPedido,
             origen: "pagina",
             estado: "Por confirmar",
             creado_en: new Date().toISOString(),
@@ -836,7 +835,7 @@ async function enviarPedido() {
         const mensaje = [
             "NUEVO PEDIDO - SKENZI HOME",
             "",
-            `Pedido: #${pedido.numero}`,
+            `Pedido: #${numeroPedido}`,
             "Estado: PENDIENTE DE CONFIRMACIÓN",
             "",
             "DATOS DEL CLIENTE",
@@ -863,7 +862,7 @@ async function enviarPedido() {
         mostrarCarrito();
 
         alert(
-            `¡Pedido registrado! Tu número de pedido es ${pedido.numero}. Está pendiente de confirmación.`
+            `¡Pedido registrado! Tu número de pedido es ${numeroPedido}. Está pendiente de confirmación.`
         );
 
         window.location.href =
