@@ -817,17 +817,25 @@ async function iniciarPanel() {
             }
 
             return listaVentas.map(v => {
-                const codigo = String(
-                    v.codigo || v.numero_pedido || v.numero || v.id || ""
-                ).trim();
-                const fechaCreacion = v.fecha || v.creado_en || v.created_at || new Date().toISOString();
+                const items = detallesPorVenta.get(String(v.id)) || [];
+                const subtotalProductos = items.reduce(
+                    (acc, item) => acc + ((Number(item.cantidad) || 1) * (Number(item.precio) || 0)),
+                    0
+                );
                 const domicilio = Number(v.costo_envio ?? v.domicilio ?? 0) || 0;
-                const total = Number(v.total) || 0;
-                const subtotal = Number(v.subtotal) || Math.max(0, total - domicilio);
+                const totalCalculado = subtotalProductos + domicilio;
+                const total = Number(v.total) > 0 ? Number(v.total) : totalCalculado;
+                const subtotal = Number(v.subtotal) > 0 ? Number(v.subtotal) : subtotalProductos;
+
+                const codigo = v.numero_venta != null
+                    ? String(v.numero_venta)
+                    : String(v.codigo || v.id || "").slice(0, 8);
+
+                const fechaCreacion = v.fecha || v.creado_en || v.created_at || new Date().toISOString();
 
                 return {
                     id: String(v.id || codigo),
-                    codigo: codigo || String(v.id || "").slice(0, 8),
+                    codigo,
                     origen: v.canal === "tienda" || v.origen === "pagina" ? "pagina" : (v.origen || "supabase"),
                     estado: normalizarEstadoDB(v.estado_pedido ?? v.estado),
                     creado_en: fechaCreacion,
@@ -836,13 +844,13 @@ async function iniciarPanel() {
                     telefono: v.cliente_telefono || v.telefono || v.celular || "—",
                     ciudad: v.ciudad || "Cali",
                     barrio: v.barrio || "",
-                    direccion: v.direccion || "—",
-                    nota: v.observaciones || v.nota || v.indicaciones || "",
+                    direccion: v.cliente_direccion || v.direccion || "—",
+                    nota: v.notas || v.observaciones || v.nota || "",
                     metodo_pago: v.metodo_pago || "contra_entrega",
                     subtotal,
                     domicilio,
                     total,
-                    items: detallesPorVenta.get(String(v.id)) || []
+                    items
                 };
             });
         } catch (error) {
@@ -867,6 +875,15 @@ async function iniciarPanel() {
             if ((!idStr && !codStr) || vistos.has(clave)) return;
             vistos.add(clave);
 
+            const items = Array.isArray(item.items) ? item.items : [];
+            const subtotalCalc = items.reduce(
+                (acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio) || 0)),
+                0
+            );
+            const domicilio = Number(item.domicilio) || 0;
+            const total = Number(item.total) > 0 ? Number(item.total) : (subtotalCalc + domicilio);
+            const subtotal = Number(item.subtotal) > 0 ? Number(item.subtotal) : subtotalCalc;
+
             combinados.push({
                 id: idStr || codStr || String(Date.now()),
                 codigo: codStr || idStr.slice(-6),
@@ -881,10 +898,10 @@ async function iniciarPanel() {
                 direccion: item.direccion || "—",
                 nota: item.nota || "",
                 metodo_pago: item.metodo_pago || "contra_entrega",
-                subtotal: Number(item.subtotal) || Number(item.total) || 0,
-                domicilio: Number(item.domicilio) || 0,
-                total: Number(item.total) || 0,
-                items: Array.isArray(item.items) ? item.items : []
+                subtotal,
+                domicilio,
+                total,
+                items
             });
         };
 
@@ -1179,32 +1196,30 @@ async function iniciarPanel() {
         const costoUnitario = Number(prod.costo_compra) || 0;
         const subtotal = precioUnitario * cantidad;
         const total = subtotal;
-        const codigo = "SK-" + String(Date.now()).slice(-6);
-
+        let codigo = "SK-" + String(Date.now()).slice(-6);
         let nuevoId = codigo;
 
         try {
             const { data: ventaInsertada, error: ventaError } = await db
                 .from("ventas")
                 .insert([{
-                    codigo,
                     canal: "admin",
                     cliente_nombre: cliente,
                     cliente_telefono: telefono,
-                    ciudad,
-                    direccion,
-                    observaciones: nota || null,
+                    cliente_direccion: direccion,
+                    notas: nota || null,
                     metodo_pago: metodoPagoDB,
                     estado_pedido: "confirmado",
-                    subtotal,
-                    costo_envio: 0,
-                    total
+                    costo_envio: 0
                 }])
-                .select("id")
+                .select("id, numero_venta")
                 .single();
 
             if (!ventaError && ventaInsertada?.id) {
                 nuevoId = ventaInsertada.id;
+                if (ventaInsertada.numero_venta != null) {
+                    codigo = String(ventaInsertada.numero_venta);
+                }
                 await db.from("detalles_venta").insert([{
                     venta_id: ventaInsertada.id,
                     producto_id: prod.id,
