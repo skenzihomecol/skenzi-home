@@ -822,14 +822,46 @@ async function iniciarPanel() {
         contenidoDocumento.innerHTML = `<pre class="texto-documento">${escapar(textoDocumentoActual)}</pre>`;
         modalDocumento.hidden = false;
     }
+// Rótulo legible y compacto para impresora térmica de 80 mm
+    function construirTextoRotulo(ped) {
+        const items = (ped.items || [])
+            .map(i => `${i.nombre} x${Number(i.cantidad) || 1}`)
+            .join(", ");
 
-    // Impresión ajustada a térmica de 80 mm sin tiras largas
+        return [
+            "SKENZI HOME · ENVÍO",
+            "Tel/WA: 3137541978 | Cali",
+            `Pedido: #${ped.codigo}`,
+            `Para: ${ped.cliente}`,
+            `Cel: ${ped.telefono}`,
+            `Ciudad/Barrio: ${ped.ciudad}${ped.barrio ? " - " + ped.barrio : ""}`,
+            `Dir: ${ped.direccion}`,
+            ped.nota ? `Nota: ${ped.nota}` : "",
+            `Prod: ${items || "Productos Skenzi Home"}`,
+            `Pago: ${ped.metodo_pago || "Contraentrega"} | Total: ${formatearPrecio(ped.total)}`
+        ].filter(Boolean).join("\n");
+    }
+
+    // Impresión térmica 80 mm con letra legible y menos espacio sobrante
     function imprimirTextoEnVentana(titulo, texto) {
-        const win = window.open("", "_blank", "width=360,height=500");
+        const win = window.open("", "_blank", "width=380,height=520");
         if (!win) {
             alert("Permite las ventanas emergentes para imprimir.");
             return;
         }
+
+        const lineas = String(texto || "").split("\n");
+        const htmlLineas = lineas.map((linea, idx) => {
+            if (idx === 0) {
+                return `<div class="rotulo-titulo">${escapar(linea)}</div>`;
+            }
+            const esDestacado =
+                linea.startsWith("Pedido:") ||
+                linea.startsWith("Para:") ||
+                linea.startsWith("Dir:") ||
+                linea.includes("Total:");
+            return `<div class="${esDestacado ? "rotulo-destacado" : "rotulo-linea"}">${escapar(linea)}</div>`;
+        }).join("");
 
         win.document.write(`
             <!DOCTYPE html>
@@ -840,36 +872,58 @@ async function iniciarPanel() {
                 <style>
                     @page {
                         size: 80mm auto;
-                        margin: 2mm;
+                        margin: 1.5mm 2mm;
                     }
                     * {
                         box-sizing: border-box;
                     }
-                    body {
-                        width: 72mm;
-                        margin: 0 auto;
+                    html, body {
+                        margin: 0;
                         padding: 0;
+                        width: 74mm;
+                        height: auto;
+                    }
+                    body {
                         color: #000;
                         font-family: Arial, Helvetica, sans-serif;
-                        font-size: 11px;
-                        line-height: 1.2;
-                        white-space: pre-wrap;
+                        padding: 1mm 0;
+                    }
+                    .rotulo-titulo {
+                        font-size: 16px;
+                        font-weight: 800;
+                        text-align: center;
+                        border-bottom: 1.5px solid #000;
+                        padding-bottom: 3px;
+                        margin-bottom: 5px;
+                        letter-spacing: 0.5px;
+                    }
+                    .rotulo-linea {
+                        font-size: 12.5px;
+                        line-height: 1.28;
+                        margin-bottom: 2px;
+                        overflow-wrap: anywhere;
+                    }
+                    .rotulo-destacado {
+                        font-size: 14px;
+                        font-weight: 700;
+                        line-height: 1.28;
+                        margin: 3px 0;
                         overflow-wrap: anywhere;
                     }
                     @media screen {
                         body {
+                            margin: 10px auto;
                             padding: 8px;
-                            border: 1px dashed #ccc;
+                            border: 1px dashed #999;
                         }
                     }
                 </style>
             </head>
-            <body>${escapar(texto)}<script>
+            <body>${htmlLineas}<script>
                 window.onload = function () {
                     setTimeout(function () {
                         window.print();
-                        window.close();
-                    }, 200);
+                    }, 250);
                 };
             <\/script></body>
             </html>
