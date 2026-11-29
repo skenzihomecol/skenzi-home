@@ -183,6 +183,71 @@ async function iniciarPanel() {
         return "otro";
     }
 
+    function formatearMetodoPagoLegible(metodo) {
+        const val = String(metodo || "").trim().toLowerCase();
+        const mapa = {
+            contra_entrega: "Contraentrega",
+            contraentrega: "Contraentrega",
+            nequi: "Nequi",
+            transferencia: "Transferencia",
+            efectivo: "Efectivo",
+            efetivo: "Efectivo",
+            otro: "Otro"
+        };
+        return mapa[val] || (metodo ? String(metodo) : "Contraentrega");
+    }
+
+    function esUuidValido(valor) {
+        return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(valor || ""));
+    }
+
+    function generarHuellaCliente(cliente, telefono) {
+        const telLimpio = String(telefono || "").replace(/\D+/g, "");
+        const base = telLimpio.length >= 7
+            ? `tel:${telLimpio.slice(-10)}`
+            : `nom:${String(cliente || "")
+                .toLowerCase()
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .replace(/[^a-z0-9]+/g, " ")
+                .trim()}`;
+
+        if (!base || base === "tel:" || base === "nom:") return "";
+
+        let hash = 0x811c9dc5;
+        for (let i = 0; i < base.length; i++) {
+            hash ^= base.charCodeAt(i);
+            hash = Math.imul(hash, 0x01000193);
+        }
+        return "cf_" + (hash >>> 0).toString(16).padStart(8, "0");
+    }
+
+    function obtenerInfoClienteFiel(pedidoActual) {
+        if (!pedidoActual) return { esFiel: false, totalCompras: 0, etiqueta: "" };
+
+        const huellaActual = pedidoActual.huella_cliente
+            || generarHuellaCliente(pedidoActual.cliente, pedidoActual.telefono);
+
+        if (!huellaActual) return { esFiel: false, totalCompras: 0, etiqueta: "" };
+
+        const comprasValidas = pedidos.filter(p => {
+            if (normalizarEstadoDB(p.estado) === "cancelado") return false;
+            const h = p.huella_cliente || generarHuellaCliente(p.cliente, p.telefono);
+            return h && h === huellaActual;
+        });
+
+        const totalCompras = comprasValidas.length;
+        if (totalCompras >= 2) {
+            return {
+                esFiel: true,
+                totalCompras,
+                etiqueta: `Cliente fiel (${totalCompras} compras)`
+            };
+        }
+
+        return { esFiel: false, totalCompras, etiqueta: "" };
+    }
+
     // ======================================
     // NAVEGACIÓN ENTRE VISTAS / PESTAÑAS
     // ======================================
@@ -746,7 +811,7 @@ async function iniciarPanel() {
     }
 
     // ======================================
-    // PEDIDOS, RÓTULOS, RECIBOS Y LIMPIEZA 48H
+    // PEDIDOS, RÓTULOS, RECIBOS Y LIMPIEZA
     // ======================================
 
     function leerPedidosLocales() {
@@ -783,8 +848,22 @@ async function iniciarPanel() {
         try {
             const { data: ventasData, error: ventasError } = await db
                 .from("ventas")
-                .select("*")
-                .order("fecha", { ascending: false });
+                .select(`
+                    id,
+                    numero_venta,
+                    fecha,
+                    creado_en,
+                    canal,
+                    cliente_nombre,
+                    cliente_telefono,
+                    cliente_direccion,
+                    notas,
+                    metodo_pago,
+                    estado_pedido,
+                    costo_envio
+                `)
+                .order("fecha", { ascending: false })
+                .limit(150);
 
             if (ventasError) throw ventasError;
 
@@ -822,30 +901,35 @@ async function iniciarPanel() {
                     (acc, item) => acc + ((Number(item.cantidad) || 1) * (Number(item.precio) || 0)),
                     0
                 );
-                const domicilio = Number(v.costo_envio ?? v.domicilio ?? 0) || 0;
-                const totalCalculado = subtotalProductos + domicilio;
-                const total = Number(v.total) > 0 ? Number(v.total) : totalCalculado;
-                const subtotal = Number(v.subtotal) > 0 ? Number(v.subtotal) : subtotalProductos;
+                const domicilio = Number(v.costo_envio) || 0;
+                const total = subtotalProductos + domicilio;
+                const subtotal = subtotalProductos;
 
                 const codigo = v.numero_venta != null
                     ? String(v.numero_venta)
-                    : String(v.codigo || v.id || "").slice(0, 8);
+                    : String(v.id || "").slice(0, 8);
 
-                const fechaCreacion = v.fecha || v.creado_en || v.created_at || new Date().toISOString();
+                const fechaCreacion = v.fecha || v.creado_en || new Date().toISOString();
+                const nombreCliente = v.cliente_nombre || "";
+                const telCliente = v.cliente_telefono || "";
+                const dirCliente = v.cliente_direccion || "";
+                const yaLimpiado = !nombreCliente && !telCliente && !dirCliente;
+                const huellaCliente = generarHuellaCliente(nombreCliente, telCliente);
 
                 return {
                     id: String(v.id || codigo),
                     codigo,
-                    origen: v.canal === "tienda" || v.origen === "pagina" ? "pagina" : (v.origen || "supabase"),
-                    estado: normalizarEstadoDB(v.estado_pedido ?? v.estado),
+                    origen: v.canal === "tienda" ? "pagina" : (v.canal || "supabase"),
+                    estado: normalizarEstadoDB(v.estado_pedido),
                     creado_en: fechaCreacion,
-                    datos_limpiados: false,
-                    cliente: v.cliente_nombre || v.cliente || v.nombre_cliente || "Cliente tienda",
-                    telefono: v.cliente_telefono || v.telefono || v.celular || "—",
-                    ciudad: v.ciudad || "Cali",
-                    barrio: v.barrio || "",
-                    direccion: v.cliente_direccion || v.direccion || "—",
-                    nota: v.notas || v.observaciones || v.nota || "",
+                    datos_limpiados: yaLimpiado,
+                    huella_cliente: huellaCliente,
+                    cliente: yaLimpiado ? "Datos de cliente eliminados" : (nombreCliente || "Cliente tienda"),
+                    telefono: yaLimpiado ? "—" : (telCliente || "—"),
+                    ciudad: yaLimpiado ? "—" : "Cali",
+                    barrio: "",
+                    direccion: yaLimpiado ? "Datos personales eliminados" : (dirCliente || "—"),
+                    nota: yaLimpiado ? "" : (v.notas || ""),
                     metodo_pago: v.metodo_pago || "contra_entrega",
                     subtotal,
                     domicilio,
@@ -864,17 +948,23 @@ async function iniciarPanel() {
         const entrantesTienda = leerNotificacionesTiendaLocales();
         const ventasSupabase = await cargarPedidosDesdeSupabase();
 
+        const huellaPorIdOCodigo = new Map();
+        [...localesAdmin, ...entrantesTienda].forEach(item => {
+            const h = item.huella_cliente || generarHuellaCliente(item.cliente, item.telefono);
+            if (h) {
+                if (item.id) huellaPorIdOCodigo.set(`id:${String(item.id)}`, h);
+                if (item.codigo) huellaPorIdOCodigo.set(`cod:${String(item.codigo)}`, h);
+            }
+        });
+
         const combinados = [];
-        const vistos = new Set();
+        const vistosIdCodigo = new Set();
+        const vistosFirma = new Set();
 
         const agregarPedido = (item, origenForzado = null) => {
             if (!item) return;
             const idStr = String(item.id || "").trim();
             const codStr = String(item.codigo || "").trim();
-            const clave = `${idStr}|${codStr}`;
-            if ((!idStr && !codStr) || vistos.has(clave)) return;
-            vistos.add(clave);
-
             const items = Array.isArray(item.items) ? item.items : [];
             const subtotalCalc = items.reduce(
                 (acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio) || 0)),
@@ -884,6 +974,32 @@ async function iniciarPanel() {
             const total = Number(item.total) > 0 ? Number(item.total) : (subtotalCalc + domicilio);
             const subtotal = Number(item.subtotal) > 0 ? Number(item.subtotal) : subtotalCalc;
 
+            const fechaMs = new Date(item.creado_en || item.fecha || 0).getTime();
+            const ventanaTiempo = Number.isFinite(fechaMs) && fechaMs > 0
+                ? Math.floor(fechaMs / 120000)
+                : 0;
+            const firma = [
+                String(item.cliente || "").trim().toLowerCase(),
+                String(item.telefono || "").trim(),
+                String(total),
+                String(ventanaTiempo)
+            ].join("|");
+
+            if (idStr && vistosIdCodigo.has(`id:${idStr}`)) return;
+            if (codStr && vistosIdCodigo.has(`cod:${codStr}`)) return;
+            if (firma !== "||0|0" && vistosFirma.has(firma)) return;
+
+            if (idStr) vistosIdCodigo.add(`id:${idStr}`);
+            if (codStr) vistosIdCodigo.add(`cod:${codStr}`);
+            if (firma !== "||0|0") vistosFirma.add(firma);
+
+            const huellaRespaldo = huellaPorIdOCodigo.get(`id:${idStr}`)
+                || huellaPorIdOCodigo.get(`cod:${codStr}`)
+                || "";
+            const huellaFinal = item.huella_cliente
+                || generarHuellaCliente(item.cliente, item.telefono)
+                || huellaRespaldo;
+
             combinados.push({
                 id: idStr || codStr || String(Date.now()),
                 codigo: codStr || idStr.slice(-6),
@@ -891,6 +1007,7 @@ async function iniciarPanel() {
                 estado: normalizarEstadoDB(item.estado_pedido ?? item.estado),
                 creado_en: item.creado_en || item.fecha || new Date().toISOString(),
                 datos_limpiados: Boolean(item.datos_limpiados),
+                huella_cliente: huellaFinal,
                 cliente: item.cliente || "Cliente tienda",
                 telefono: item.telefono || "—",
                 ciudad: item.ciudad || "Cali",
@@ -917,11 +1034,64 @@ async function iniciarPanel() {
         guardarPedidosLocales();
     }
 
+    async function borrarDatosPersonalesPedido(pedidoId) {
+        const idx = pedidos.findIndex(item => String(item.id) === String(pedidoId));
+        if (idx === -1) return;
+
+        const ped = pedidos[idx];
+        const confirmar = confirm(
+            `¿Deseas borrar los datos personales (nombre, teléfono y dirección) del pedido #${ped.codigo}? Se conservará el historial de la venta y el reconocimiento de cliente fiel.`
+        );
+        if (!confirmar) return;
+
+        const huellaConservada = ped.huella_cliente
+            || generarHuellaCliente(ped.cliente, ped.telefono);
+
+        if (esUuidValido(ped.id)) {
+            try {
+                const { error } = await db
+                    .from("ventas")
+                    .update({
+                        cliente_nombre: null,
+                        cliente_telefono: null,
+                        cliente_direccion: null,
+                        notas: null
+                    })
+                    .eq("id", ped.id);
+
+                if (error) {
+                    console.warn("No se pudieron limpiar los datos en Supabase:", error.message);
+                }
+            } catch (err) {
+                console.warn("Error limpiando datos del cliente en Supabase:", err);
+            }
+        }
+
+        pedidos[idx] = {
+            ...ped,
+            huella_cliente: huellaConservada,
+            cliente: "Datos de cliente eliminados",
+            telefono: "—",
+            ciudad: "—",
+            barrio: "",
+            direccion: "Datos personales eliminados manualmente",
+            nota: "",
+            datos_limpiados: true
+        };
+
+        guardarPedidosLocales();
+        mostrarNotificacionesTienda();
+        mostrarPedidos();
+        actualizarMetricasYRanking();
+    }
+
     function purgarDatosClientesAntiguos(mostrarAviso = false) {
         const ahora = Date.now();
         let limpiados = 0;
 
         pedidos = pedidos.map(pedido => {
+            const huellaConservada = pedido.huella_cliente
+                || generarHuellaCliente(pedido.cliente, pedido.telefono);
             const creadaMs = new Date(pedido.creado_en || ahora).getTime();
             const supera48h = Number.isFinite(creadaMs) && (ahora - creadaMs) >= MS_48_HORAS;
 
@@ -929,6 +1099,7 @@ async function iniciarPanel() {
                 limpiados++;
                 return {
                     ...pedido,
+                    huella_cliente: huellaConservada,
                     cliente: "Cliente eliminado (48h)",
                     telefono: "—",
                     ciudad: "—",
@@ -938,7 +1109,10 @@ async function iniciarPanel() {
                     datos_limpiados: true
                 };
             }
-            return pedido;
+            return {
+                ...pedido,
+                huella_cliente: huellaConservada
+            };
         });
 
         if (limpiados > 0) {
@@ -966,8 +1140,7 @@ async function iniciarPanel() {
         ped.estado = estadoNormalizado;
         guardarPedidosLocales();
 
-        const esUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(ped.id));
-        if (esUuid) {
+        if (esUuidValido(ped.id)) {
             try {
                 const { error } = await db
                     .from("ventas")
@@ -1021,6 +1194,7 @@ async function iniciarPanel() {
             const itemsTexto = (ped.items || [])
                 .map(i => `${escapar(i.nombre)} x${Number(i.cantidad) || 1}`)
                 .join(", ") || "Productos Skenzi Home";
+            const infoFiel = obtenerInfoClienteFiel(ped);
 
             return `
                 <article class="producto-admin-card pedido-card">
@@ -1028,6 +1202,7 @@ async function iniciarPanel() {
                         <div>
                             <strong>Notificación #${escapar(ped.codigo)}</strong>
                             <span class="badge-estado">${escapar(formatearEstadoUI(ped.estado))}</span>
+                            ${infoFiel.esFiel ? `<span class="badge-estado badge-fiel">${escapar(infoFiel.etiqueta)}</span>` : ""}
                             <small> · ${escapar(new Date(ped.creado_en).toLocaleString("es-CO"))}</small>
                             <h3>${escapar(ped.cliente)} · ${escapar(ped.telefono)}</h3>
                             <p>${escapar(ped.direccion)}${ped.barrio ? ` · Barrio: ${escapar(ped.barrio)}` : ""} (${escapar(ped.ciudad)})</p>
@@ -1046,6 +1221,11 @@ async function iniciarPanel() {
                         <button type="button" class="btn-recibo" data-id="${escapar(ped.id)}">
                             Recibo
                         </button>
+                        ${!ped.datos_limpiados ? `
+                            <button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(ped.id)}">
+                                Borrar datos
+                            </button>
+                        ` : ""}
                     </div>
                 </article>
             `;
@@ -1068,6 +1248,12 @@ async function iniciarPanel() {
             btn.addEventListener("click", () => {
                 const ped = pedidos.find(item => String(item.id) === String(btn.dataset.id));
                 if (ped) abrirDocumentoPedido(ped, "recibo");
+            });
+        });
+
+        listaNotificacionesTiendaEl.querySelectorAll(".btn-borrar-datos-pedido").forEach(btn => {
+            btn.addEventListener("click", () => {
+                borrarDatosPersonalesPedido(btn.dataset.id);
             });
         });
     }
@@ -1106,6 +1292,7 @@ async function iniciarPanel() {
                 .map(i => `${escapar(i.nombre)} x${Number(i.cantidad) || 1}`)
                 .join(", ") || "Productos Skenzi Home";
             const estadoActual = normalizarEstadoDB(ped.estado);
+            const infoFiel = obtenerInfoClienteFiel(ped);
 
             return `
                 <article class="producto-admin-card pedido-card">
@@ -1113,7 +1300,8 @@ async function iniciarPanel() {
                         <div>
                             <strong>Pedido #${escapar(ped.codigo)}</strong>
                             <span class="badge-estado">${escapar(formatearEstadoUI(estadoActual))}</span>
-                            ${ped.datos_limpiados ? `<small> · Datos cliente borrados (&gt;48h)</small>` : `<small> · ${escapar(new Date(ped.creado_en).toLocaleString("es-CO"))}</small>`}
+                            ${infoFiel.esFiel ? `<span class="badge-estado badge-fiel">${escapar(infoFiel.etiqueta)}</span>` : ""}
+                            ${ped.datos_limpiados ? `<small> · Datos cliente borrados</small>` : `<small> · ${escapar(new Date(ped.creado_en).toLocaleString("es-CO"))}</small>`}
                             <h3>${escapar(ped.cliente)} · ${escapar(ped.telefono)}</h3>
                             <p>${escapar(ped.direccion)}${ped.barrio ? ` · ${escapar(ped.barrio)}` : ""} (${escapar(ped.ciudad)})</p>
                             <p><strong>Productos:</strong> ${itemsTexto}</p>
@@ -1135,6 +1323,12 @@ async function iniciarPanel() {
                         <button type="button" class="btn-recibo" data-id="${escapar(ped.id)}">
                             Recibo
                         </button>
+
+                        ${!ped.datos_limpiados ? `
+                            <button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(ped.id)}">
+                                Borrar datos
+                            </button>
+                        ` : ""}
                     </div>
                 </article>
             `;
@@ -1157,6 +1351,12 @@ async function iniciarPanel() {
             btn.addEventListener("click", () => {
                 const ped = pedidos.find(item => String(item.id) === String(btn.dataset.id));
                 if (ped) abrirDocumentoPedido(ped, "recibo");
+            });
+        });
+
+        listaPedidosEl.querySelectorAll(".btn-borrar-datos-pedido").forEach(btn => {
+            btn.addEventListener("click", () => {
+                borrarDatosPersonalesPedido(btn.dataset.id);
             });
         });
     }
@@ -1198,6 +1398,7 @@ async function iniciarPanel() {
         const total = subtotal;
         let codigo = "SK-" + String(Date.now()).slice(-6);
         let nuevoId = codigo;
+        const huellaCliente = generarHuellaCliente(cliente, telefono);
 
         try {
             const { data: ventaInsertada, error: ventaError } = await db
@@ -1240,6 +1441,7 @@ async function iniciarPanel() {
             estado: "confirmado",
             creado_en: new Date().toISOString(),
             datos_limpiados: false,
+            huella_cliente: huellaCliente,
             cliente,
             telefono,
             ciudad,
@@ -1267,7 +1469,7 @@ async function iniciarPanel() {
         alert(`Pedido #${codigo} registrado.`);
     });
 
-    // Rótulo de envío para impresora térmica de 80 mm
+    // Rótulo de envío para impresora térmica
     function construirTextoRotulo(ped) {
         const items = (ped.items || [])
             .map(i => `${i.nombre} x${Number(i.cantidad) || 1}`)
@@ -1283,39 +1485,49 @@ async function iniciarPanel() {
             ped.direccion && ped.direccion !== "—" ? `Dir: ${ped.direccion}` : "",
             ped.nota ? `Nota: ${ped.nota}` : "",
             `Prod: ${items || "Productos Skenzi Home"}`,
-            `Pago: ${ped.metodo_pago || "Contraentrega"} | Total: ${formatearPrecio(ped.total)}`,
+            `Pago: ${formatearMetodoPagoLegible(ped.metodo_pago)} | Total: ${formatearPrecio(ped.total)}`,
             "Revisa tu pedido al recibir; ante cualquier novedad escríbenos por WhatsApp."
         ].filter(Boolean).join("\n");
     }
 
-    // Recibo de venta para impresora térmica de 80 mm
+    // Recibo de pago para impresora térmica
     function construirTextoRecibo(ped) {
         const items = Array.isArray(ped.items) ? ped.items : [];
         const lineasItems = items.map(i => {
-            const cant = Number(i.cantidad) || 1;
+            const cant = Math.max(1, Number(i.cantidad) || 1);
             const unit = Number(i.precio) || 0;
             return `- ${i.nombre} (x${cant}) — ${formatearPrecio(cant * unit)}`;
         });
 
-        const subtotal = Number(ped.subtotal);
-        const domicilio = Number(ped.domicilio) || 0;
-        const total = Number(ped.total) || ((Number.isFinite(subtotal) ? subtotal : 0) + domicilio);
-        const subtotalCalculado = Number.isFinite(subtotal) && subtotal > 0
-            ? subtotal
-            : Math.max(0, total - domicilio);
+        const domicilio = Math.max(0, Number(ped.domicilio) || 0);
+        const subtotalDesdeItems = items.reduce(
+            (acc, i) => acc + ((Math.max(1, Number(i.cantidad) || 1)) * (Number(i.precio) || 0)),
+            0
+        );
+        const subtotal = subtotalDesdeItems > 0
+            ? subtotalDesdeItems
+            : (Number(ped.subtotal) > 0 ? Number(ped.subtotal) : Math.max(0, (Number(ped.total) || 0) - domicilio));
+        const total = Number(ped.total) > 0 ? Number(ped.total) : (subtotal + domicilio);
+
+        const fechaTexto = ped.creado_en && !Number.isNaN(new Date(ped.creado_en).getTime())
+            ? new Date(ped.creado_en).toLocaleString("es-CO")
+            : new Date().toLocaleString("es-CO");
 
         return [
-            "SKENZI HOME · RECIBO",
-            `Pedido: #${ped.codigo}`,
-            `Fecha: ${new Date(ped.creado_en).toLocaleString("es-CO")}`,
-            `Cliente: ${ped.cliente}`,
-            `Pago: ${ped.metodo_pago || "Contraentrega"}`,
+            "SKENZI HOME · RECIBO DE PAGO",
+            "Tel/WA: 3137541978 | Cali",
+            `Recibo: #${ped.codigo}`,
+            `Fecha: ${fechaTexto}`,
+            `Cliente: ${ped.cliente || "Cliente"}`,
+            ped.telefono && ped.telefono !== "—" ? `Cel: ${ped.telefono}` : "",
+            `Estado: ${formatearEstadoUI(ped.estado)}`,
+            `Pago: ${formatearMetodoPagoLegible(ped.metodo_pago)}`,
             "----------------------",
-            ...(lineasItems.length ? lineasItems : [`Total: ${formatearPrecio(total)}`]),
+            ...(lineasItems.length ? lineasItems : [`Total productos: ${formatearPrecio(subtotal)}`]),
             "----------------------",
-            `Subtotal: ${formatearPrecio(subtotalCalculado)}`,
-            domicilio > 0 ? `Domicilio: ${formatearPrecio(domicilio)}` : "",
-            `TOTAL: ${formatearPrecio(total)}`,
+            `Subtotal: ${formatearPrecio(subtotal)}`,
+            domicilio > 0 ? `Domicilio: ${formatearPrecio(domicilio)}` : "Domicilio: $ 0",
+            `TOTAL PAGADO: ${formatearPrecio(total)}`,
             "Conserve este recibo para cambios y garantías"
         ].filter(Boolean).join("\n");
     }
@@ -1329,7 +1541,7 @@ async function iniciarPanel() {
             tituloDocumento.textContent = tituloDocumentoActual;
             textoDocumentoActual = construirTextoRotulo(ped);
         } else {
-            etiquetaDocumento.textContent = "RECIBO DE VENTA";
+            etiquetaDocumento.textContent = "RECIBO DE PAGO";
             tituloDocumentoActual = `Recibo #${ped.codigo}`;
             tituloDocumento.textContent = tituloDocumentoActual;
             textoDocumentoActual = construirTextoRecibo(ped);
@@ -1340,13 +1552,19 @@ async function iniciarPanel() {
     }
 
     function imprimirTextoEnVentana(textoPlano, tituloVentana = "Documento") {
-        const ventana = window.open("", "_blank", "width=420,height=640");
+        const ventana = window.open("", "_blank", "width=380,height=520");
         if (!ventana) return;
 
         const lineas = String(textoPlano || "").split("\n");
         const esRecibo = lineas.some(l => l.includes("SKENZI HOME · RECIBO"));
 
         const lineasHtml = lineas.map(linea => {
+            if (linea.startsWith("SKENZI HOME ·")) {
+                return `<div class="encabezado-doc">${escapar(linea)}</div>`;
+            }
+            if (linea.startsWith("TOTAL PAGADO:") || linea.startsWith("TOTAL:")) {
+                return `<div class="total-doc">${escapar(linea)}</div>`;
+            }
             if (esRecibo && linea.trim() === "Conserve este recibo para cambios y garantías") {
                 return `<div class="pie-garantia">${escapar(linea)}</div>`;
             }
@@ -1360,20 +1578,40 @@ async function iniciarPanel() {
                 <meta charset="UTF-8">
                 <title>${escapar(tituloVentana)}</title>
                 <style>
-                    @page { margin: 4mm; }
+                    @page {
+                        size: auto;
+                        margin: 2mm 3mm;
+                    }
+                    html, body {
+                        margin: 0;
+                        padding: 0;
+                        width: 100%;
+                    }
                     body {
                         font-family: "Courier New", Courier, monospace;
                         font-size: 12px;
-                        line-height: 1.35;
+                        line-height: 1.3;
                         color: #000;
-                        width: 72mm;
-                        margin: 0 auto;
-                        padding: 2mm 0;
+                        padding: 1mm 0;
                     }
-                    .linea-doc { white-space: pre-wrap; word-break: break-word; }
+                    .encabezado-doc {
+                        font-weight: bold;
+                        font-size: 12.5px;
+                        text-align: center;
+                        margin-bottom: 3px;
+                    }
+                    .linea-doc {
+                        white-space: pre-wrap;
+                        word-break: break-word;
+                    }
+                    .total-doc {
+                        font-weight: bold;
+                        font-size: 12.5px;
+                        margin-top: 3px;
+                    }
                     .pie-garantia {
-                        margin-top: 8px;
-                        padding-top: 6px;
+                        margin-top: 6px;
+                        padding-top: 4px;
                         border-top: 1px dashed #000;
                         font-size: 11px;
                         font-weight: bold;
@@ -1384,7 +1622,12 @@ async function iniciarPanel() {
             <body>
                 ${lineasHtml}
                 <script>
-                    window.onload = () => { window.print(); };
+                    window.onload = () => {
+                        setTimeout(() => {
+                            window.print();
+                            window.close();
+                        }, 150);
+                    };
                 <\/script>
             </body>
             </html>
