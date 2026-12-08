@@ -2,7 +2,7 @@
    SKENZI HOME — PANEL ADMINISTRATIVO
    INVENTARIO + 3 FOTOGRAFÍAS + ETIQUETAS
    PEDIDOS / RÓTULOS / RECIBOS + VENTAS
-   + CONSULTA RÁPIDA DE PRECIO Y STOCK
+   + CONSULTA RÁPIDA Y CREACIÓN DE VENTA
    ========================================== */
 
 "use strict";
@@ -38,6 +38,8 @@ async function iniciarPanel() {
 
     const btnLimpiarExpirados = document.getElementById("btn-limpiar-expirados");
     const btnToggleNuevoPedido = document.getElementById("btn-toggle-nuevo-pedido");
+    const panelCrearVenta = document.getElementById("panel-crear-venta");
+    const btnCerrarPanelCrearVenta = document.getElementById("cerrar-panel-crear-venta");
     const formNuevoPedido = document.getElementById("form-nuevo-pedido");
     const btnCancelarPedido = document.getElementById("cancelar-pedido");
     const btnImprimirFormularioPedido = document.getElementById("imprimir-formulario-pedido");
@@ -67,7 +69,8 @@ async function iniciarPanel() {
     const BUCKET = "productos";
     const STORAGE_PEDIDOS = "skenzi_pedidos_admin";
     const STORAGE_PEDIDOS_TIENDA = "skenzi_pedidos_tienda";
-    const MS_48_HORAS = 48 * 60 * 60 * 1000;
+    const DIAS_RETENCION_PII = 3;
+    const MS_72_HORAS = DIAS_RETENCION_PII * 24 * 60 * 60 * 1000;
     const MAX_IMAGENES_ADICIONALES = 2;
     const MAX_TAMANO_IMAGEN = 5 * 1024 * 1024;
     const correoAutorizado = "hurtado03444@gmail.com";
@@ -90,6 +93,10 @@ async function iniciarPanel() {
         cancelado: "Cancelado"
     };
 
+    // ======================================
+    // VERIFICAR ELEMENTOS Y CONEXIÓN
+    // ======================================
+
     if (!db) {
         if (lista) {
             lista.innerHTML = "<p class=\"mensaje-admin\">No se pudo conectar con Supabase.</p>";
@@ -102,6 +109,10 @@ async function iniciarPanel() {
         console.error("Faltan elementos del panel administrativo.");
         return;
     }
+
+    // ======================================
+    // VERIFICAR SESIÓN
+    // ======================================
 
     const { data: sesionData, error: sesionError } =
         await db.auth.getSession();
@@ -129,6 +140,10 @@ async function iniciarPanel() {
             await db.auth.signOut();
             window.location.href = "login-admin.html";
         });
+
+    // ======================================
+    // UTILIDADES
+    // ======================================
 
     function escapar(texto) {
         return String(texto ?? "").replace(/[&<>"']/g, caracter => ({
@@ -236,7 +251,19 @@ async function iniciarPanel() {
 
         return { esFiel: false, totalCompras, etiqueta: "" };
     }
-   async function cambiarVista(idVista) {
+
+    function esDatoClienteBorrado(texto) {
+        const val = String(texto || "").trim().toLowerCase();
+        return val.includes("borrados")
+            || val.includes("eliminados")
+            || val.includes("eliminada automáticamente");
+    }
+
+    // ======================================
+    // NAVEGACIÓN ENTRE VISTAS / PESTAÑAS
+    // ======================================
+
+    async function cambiarVista(idVista) {
         tabs.forEach(tab => {
             const activa = tab.dataset.vista === idVista;
             tab.classList.toggle("activa", activa);
@@ -251,11 +278,12 @@ async function iniciarPanel() {
         if (idVista === "vista-pedidos") {
             poblarSelectProductosPedido();
             await sincronizarPedidosYNotificaciones();
-            purgarDatosClientesAntiguos(false);
+            await purgarDatosClientesAntiguos(false);
             mostrarNotificacionesTienda();
             mostrarPedidos();
         } else if (idVista === "vista-ventas") {
             await sincronizarPedidosYNotificaciones();
+            await purgarDatosClientesAntiguos(false);
             actualizarMetricasYRanking();
         }
     }
@@ -267,6 +295,10 @@ async function iniciarPanel() {
             }
         });
     });
+
+    // ======================================
+    // LECTOR DE CÓDIGOS (PC FÍSICO + CELULAR + MANUAL)
+    // ======================================
 
     const inputCodigoBarras = document.getElementById("producto-codigo");
     const btnCamaraCodigo = document.getElementById("btn-escanear-codigo-camara");
@@ -468,6 +500,10 @@ async function iniciarPanel() {
     botonCerrar?.addEventListener("click", detenerCamaraCodigo);
     botonCancelar?.addEventListener("click", detenerCamaraCodigo);
 
+    // ======================================
+    // CARGAR CATEGORÍAS REALES
+    // ======================================
+
     async function cargarCategorias() {
         const { data, error } = await db
             .from("categorias")
@@ -504,6 +540,10 @@ async function iniciarPanel() {
             `;
         }
     }
+
+    // ======================================
+    // CARGAR INVENTARIO
+    // ======================================
 
     async function cargarProductos() {
         lista.innerHTML = `
@@ -569,6 +609,10 @@ async function iniciarPanel() {
         }
     }
 
+    // ======================================
+    // RESUMEN DEL INVENTARIO
+    // ======================================
+
     function actualizarResumen() {
         const totalEl = document.getElementById("total-productos");
         const pubEl = document.getElementById("productos-publicados");
@@ -578,6 +622,10 @@ async function iniciarPanel() {
         if (pubEl) pubEl.textContent = productos.filter(p => p.activo === true).length;
         if (agoEl) agoEl.textContent = productos.filter(p => Number(p.existencias) <= 0).length;
     }
+
+    // ======================================
+    // MOSTRAR PRODUCTOS
+    // ======================================
 
     function mostrarProductos() {
         const texto = buscar?.value.trim().toLowerCase() || "";
@@ -745,6 +793,10 @@ async function iniciarPanel() {
 
     buscar?.addEventListener("input", mostrarProductos);
     filtro?.addEventListener("change", mostrarProductos);
+
+    // ======================================
+    // SUBIR IMÁGENES Y GUARDAR PRODUCTO
+    // ======================================
 
     async function subirImagenProducto(archivo, prefijo = "prod") {
         if (!archivo) return null;
@@ -948,6 +1000,10 @@ async function iniciarPanel() {
         ventana.document.close();
     }
 
+    // ======================================
+    // PEDIDOS, RÓTULOS, RECIBOS Y LIMPIEZA 3 DÍAS
+    // ======================================
+
     function leerPedidosLocales() {
         try {
             const raw = localStorage.getItem(STORAGE_PEDIDOS);
@@ -1032,6 +1088,10 @@ async function iniciarPanel() {
                     : String(v.codigo || v.id || "").slice(0, 8);
 
                 const fechaCreacion = v.fecha || v.creado_en || v.created_at || new Date().toISOString();
+                const clienteNombre = v.cliente_nombre || v.cliente || v.nombre_cliente || "Cliente tienda";
+                const clienteTel = v.cliente_telefono || v.telefono || v.celular || "—";
+                const clienteDir = v.cliente_direccion || v.direccion || "—";
+                const yaBorrado = esDatoClienteBorrado(clienteNombre) || esDatoClienteBorrado(clienteDir);
 
                 return {
                     id: String(v.id || codigo),
@@ -1039,13 +1099,13 @@ async function iniciarPanel() {
                     origen: v.canal === "tienda" || v.origen === "pagina" ? "pagina" : (v.origen || "supabase"),
                     estado: normalizarEstadoDB(v.estado_pedido ?? v.estado),
                     creado_en: fechaCreacion,
-                    datos_limpiados: false,
-                    cliente: v.cliente_nombre || v.cliente || v.nombre_cliente || "Cliente tienda",
-                    telefono: v.cliente_telefono || v.telefono || v.celular || "—",
+                    datos_limpiados: yaBorrado,
+                    cliente: clienteNombre,
+                    telefono: clienteTel,
                     ciudad: v.ciudad || "Cali",
                     barrio: v.barrio || "",
-                    direccion: v.cliente_direccion || v.direccion || "—",
-                    nota: v.notas || v.observaciones || v.nota || "",
+                    direccion: clienteDir,
+                    nota: yaBorrado ? "" : (v.notas || v.observaciones || v.nota || ""),
                     metodo_pago: v.metodo_pago || "contra_entrega",
                     subtotal,
                     domicilio,
@@ -1073,10 +1133,15 @@ async function iniciarPanel() {
             remotos.forEach(r => {
                 const key = String(r.id || r.codigo);
                 const localExistente = mapa.get(key);
+                const limpiado = Boolean(localExistente?.datos_limpiados || r.datos_limpiados);
                 mapa.set(key, {
                     ...(localExistente || {}),
                     ...r,
-                    datos_limpiados: localExistente?.datos_limpiados ?? false
+                    cliente: limpiado && esDatoClienteBorrado(localExistente?.cliente) ? localExistente.cliente : r.cliente,
+                    telefono: limpiado ? "—" : r.telefono,
+                    direccion: limpiado && esDatoClienteBorrado(localExistente?.direccion) ? localExistente.direccion : r.direccion,
+                    nota: limpiado ? "" : r.nota,
+                    datos_limpiados: limpiado
                 });
             });
             pedidos = Array.from(mapa.values()).sort(
@@ -1090,27 +1155,44 @@ async function iniciarPanel() {
         notificacionesTienda = leerNotificacionesTiendaLocales();
     }
 
-    function purgarDatosClientesAntiguos(mostrarAviso = false) {
+    async function purgarDatosClientesAntiguos(mostrarAviso = false) {
         const ahora = Date.now();
         let modificados = 0;
 
-        pedidos = pedidos.map(p => {
+        for (let i = 0; i < pedidos.length; i++) {
+            const p = pedidos[i];
             const creadoMs = new Date(p.creado_en || 0).getTime();
-            if (!creadoMs || p.datos_limpiados) return p;
-            if (ahora - creadoMs >= MS_48_HORAS) {
+            if (!creadoMs || p.datos_limpiados) continue;
+
+            if (ahora - creadoMs >= MS_72_HORAS) {
                 modificados += 1;
-                return {
+                pedidos[i] = {
                     ...p,
-                    cliente: "Cliente (datos >48h eliminados)",
+                    cliente: "Cliente (datos >3 días borrados)",
                     telefono: "—",
-                    direccion: "Eliminada automáticamente tras 48h",
+                    direccion: "Eliminada automáticamente tras 3 días",
                     barrio: "",
                     nota: "",
                     datos_limpiados: true
                 };
+
+                if (esUuidValido(p.id)) {
+                    try {
+                        await db
+                            .from("ventas")
+                            .update({
+                                cliente_nombre: "Cliente (datos >3 días borrados)",
+                                cliente_telefono: "—",
+                                cliente_direccion: "Eliminada automáticamente tras 3 días",
+                                notas: null
+                            })
+                            .eq("id", p.id);
+                    } catch (err) {
+                        console.warn("No se pudo limpiar PII en Supabase para venta:", p.id, err);
+                    }
+                }
             }
-            return p;
-        });
+        }
 
         if (modificados > 0) {
             guardarPedidosLocales();
@@ -1119,8 +1201,8 @@ async function iniciarPanel() {
         if (mostrarAviso) {
             alert(
                 modificados > 0
-                    ? `Se limpiaron los datos personales de ${modificados} pedido(s) con más de 48 horas.`
-                    : "No hay pedidos con más de 48 horas pendientes de limpieza."
+                    ? `Se borraron los datos personales de ${modificados} pedido(s) con más de 3 días.`
+                    : "No hay pedidos con más de 3 días pendientes de borrado."
             );
         }
     }
@@ -1280,15 +1362,22 @@ async function iniciarPanel() {
         window.print();
     });
 
-    const panelCrearVenta = document.getElementById("panel-crear-venta");
-    const btnCerrarPanelCrearVenta = document.getElementById("cerrar-panel-crear-venta");
-
-    function abrirVentanaCrearVenta() {
+    function abrirVentanaCrearVenta(productoPreseleccionadoId = "") {
         poblarSelectProductosPedido();
         if (panelCrearVenta) panelCrearVenta.hidden = false;
         if (formNuevoPedido) formNuevoPedido.hidden = false;
+
+        if (productoPreseleccionadoId) {
+            const selectProd = document.getElementById("pedido-producto");
+            if (selectProd) {
+                selectProd.value = String(productoPreseleccionadoId);
+                selectProd.dispatchEvent(new Event("change"));
+            }
+        }
         document.getElementById("pedido-cliente")?.focus();
     }
+
+    window.SK_ABRIR_CREAR_VENTA = abrirVentanaCrearVenta;
 
     function cerrarVentanaCrearVenta() {
         if (formNuevoPedido) formNuevoPedido.reset();
@@ -1299,7 +1388,7 @@ async function iniciarPanel() {
         if (panelCrearVenta && !panelCrearVenta.hidden) {
             cerrarVentanaCrearVenta();
         } else {
-            abrirVentanaCrearVenta();
+            abrirVentanaCrearVenta("");
         }
     });
 
@@ -1310,8 +1399,8 @@ async function iniciarPanel() {
         window.print();
     });
 
-    btnLimpiarExpirados?.addEventListener("click", () => {
-        purgarDatosClientesAntiguos(true);
+    btnLimpiarExpirados?.addEventListener("click", async () => {
+        await purgarDatosClientesAntiguos(true);
         mostrarPedidos();
     });
 
@@ -1439,6 +1528,10 @@ async function iniciarPanel() {
         }
     });
 
+    // ======================================
+    // VENTAS Y RENDIMIENTO
+    // ======================================
+
     function actualizarMetricasYRanking() {
         const ventasSemanaEl = document.getElementById("ventas-semana");
         const pedidosSemanaEl = document.getElementById("pedidos-semana");
@@ -1555,11 +1648,15 @@ async function iniciarPanel() {
 
     filtroPeriodoRanking?.addEventListener("change", actualizarMetricasYRanking);
 
+    // ======================================
+    // ARRANQUE INICIAL DEL PANEL
+    // ======================================
+
     try {
         await cargarCategorias();
         await cargarProductos();
         await sincronizarPedidosYNotificaciones();
-        purgarDatosClientesAntiguos(false);
+        await purgarDatosClientesAntiguos(false);
         actualizarMetricasYRanking();
     } catch (error) {
         console.error("Error inicializando panel:", error);
@@ -1572,7 +1669,7 @@ async function iniciarPanel() {
 }
 
 /* ==========================================
-   CONSULTA RÁPIDA DE PRECIO Y STOCK (MODAL)
+   CONSULTA RÁPIDA + CREAR VENTA FUSIONADOS
    ========================================== */
 (function () {
     "use strict";
@@ -1682,6 +1779,22 @@ async function iniciarPanel() {
             modalProd.hidden = false;
         }
 
+        function irACrearVentaConProducto(prod) {
+            document.querySelector('.admin-tab[data-vista="vista-pedidos"]')?.click();
+            setTimeout(() => {
+                if (typeof window.SK_ABRIR_CREAR_VENTA === "function") {
+                    window.SK_ABRIR_CREAR_VENTA(prod.id);
+                } else {
+                    document.getElementById("btn-toggle-nuevo-pedido")?.click();
+                    const selectProd = document.getElementById("pedido-producto");
+                    if (selectProd) {
+                        selectProd.value = String(prod.id);
+                        selectProd.dispatchEvent(new Event("change"));
+                    }
+                }
+            }, 80);
+        }
+
         function renderizarResultadoConsulta(terminoCrudo) {
             if (!resultadoConsultaPrecio) return;
             const termino = String(terminoCrudo || "").trim().toLowerCase();
@@ -1760,6 +1873,13 @@ async function iniciarPanel() {
                         <div class="acciones-producto-admin">
                             <button
                                 type="button"
+                                class="boton-imprimir-etiqueta btn-vender-desde-consulta"
+                                data-id="${escaparSeguro(p.id)}"
+                            >
+                                Crear venta
+                            </button>
+                            <button
+                                type="button"
                                 class="boton-editar-producto btn-editar-desde-consulta"
                                 data-id="${escaparSeguro(p.id)}"
                             >
@@ -1769,6 +1889,16 @@ async function iniciarPanel() {
                     </article>
                 `;
             }).join("");
+
+            resultadoConsultaPrecio.querySelectorAll(".btn-vender-desde-consulta").forEach(btn => {
+                btn.addEventListener("click", async () => {
+                    const prod = obtenerListaProductos().find(item => String(item.id) === String(btn.dataset.id));
+                    if (!prod) return;
+                    await detenerCamaraConsulta();
+                    modalConsulta.hidden = true;
+                    irACrearVentaConProducto(prod);
+                });
+            });
 
             resultadoConsultaPrecio.querySelectorAll(".btn-editar-desde-consulta").forEach(btn => {
                 btn.addEventListener("click", async () => {
