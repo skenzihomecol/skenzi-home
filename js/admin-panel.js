@@ -28,6 +28,7 @@ async function iniciarPanel() {
     const mensaje = document.getElementById("mensaje-producto");
     const productoDestacado = document.getElementById("producto-destacado");
     const productoNovedad = document.getElementById("producto-novedad");
+
     const imagenPrincipal = document.getElementById("producto-imagen-principal");
     const imagenesAdicionales = document.getElementById("producto-imagenes-adicionales");
     const vistaPrincipal = document.getElementById("vista-imagen-principal");
@@ -65,6 +66,7 @@ async function iniciarPanel() {
     let productoEnEdicion = null;
     let textoDocumentoActual = "";
     let tituloDocumentoActual = "Documento";
+    let envioEditadoManualmente = false;
 
     const BUCKET = "productos";
     const STORAGE_PEDIDOS = "skenzi_pedidos_admin";
@@ -74,6 +76,69 @@ async function iniciarPanel() {
     const MAX_IMAGENES_ADICIONALES = 2;
     const MAX_TAMANO_IMAGEN = 5 * 1024 * 1024;
     const correoAutorizado = "hurtado03444@gmail.com";
+
+    const TARIFAS_BARRIOS_COP = {
+        "siloé": 10000,
+        "siloe": 10000,
+        "las brisas": 10000,
+        "belisario caicedo": 10000,
+        "lourdes": 10000,
+        "tierrablanca": 10000,
+        "belén": 10000,
+        "belen": 10000,
+        "san fernando": 8000,
+        "santa isabel": 8000,
+        "el templete": 8000,
+        "miraflores": 8000,
+        "champagnat": 8000,
+        "tequendama": 8000,
+        "el lido": 8000,
+        "colseguros": 8000,
+        "centenario": 8000,
+        "granada": 8000,
+        "versalles": 8000,
+        "san antonio": 8000,
+        "el peñón": 8000,
+        "el penon": 8000,
+        "santa rosa": 8000,
+        "sucre": 8000,
+        "la merced": 8000,
+        "junín": 8000,
+        "junin": 8000,
+        "flora industrial": 9000,
+        "la flora": 9000,
+        "vipasa": 9000,
+        "prados del norte": 9000,
+        "chipichape": 9000,
+        "mengala": 10000,
+        "mengalá": 10000,
+        "ciudad jardín": 10000,
+        "ciudad jardin": 10000,
+        "pance": 13000,
+        "bochalema": 12000,
+        "valle del lili": 11000,
+        "lili": 11000,
+        "caney": 10000,
+        "el caney": 10000,
+        "morichal": 10000,
+        "calipso": 9000,
+        "alfonso lópez": 9000,
+        "alfonso lopez": 9000,
+        "floralia": 10000,
+        "siete de agosto": 9000,
+        "7 de agosto": 9000,
+        "potrero grande": 11000,
+        "marroquín": 11000,
+        "marroquin": 11000,
+        "alfonso bonilla aragón": 11000,
+        "alirio mora": 11000,
+        "mojica": 11000,
+        "jamundí": 14000,
+        "jamundi": 14000,
+        "yumbo": 14000,
+        "palmira": 18000,
+        "candelaria": 14000
+    };
 
     const ESTADOS_VALIDOS_DB = [
         "pendiente",
@@ -145,8 +210,8 @@ async function iniciarPanel() {
     // UTILIDADES
     // ======================================
 
-    function escapar(texto) {
-        return String(texto ?? "").replace(/[&<>"']/g, caracter => ({
+    function escapar(valor) {
+        return String(valor ?? "").replace(/[&<>"']/g, caracter => ({
             "&": "&amp;",
             "<": "&lt;",
             ">": "&gt;",
@@ -155,13 +220,18 @@ async function iniciarPanel() {
         })[caracter]);
     }
 
+    function normalizarTexto(texto) {
+        return String(texto || "")
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-z0-9\s]+/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
+
     function formatearPrecio(valor) {
-        const num = Number(valor) || 0;
-        return new Intl.NumberFormat("es-CO", {
-            style: "currency",
-            currency: "COP",
-            maximumFractionDigits: 0
-        }).format(num);
+        return "$ " + Number(valor || 0).toLocaleString("es-CO");
     }
 
     function normalizarEstadoDB(estado) {
@@ -209,12 +279,7 @@ async function iniciarPanel() {
         const telLimpio = String(telefono || "").replace(/\D+/g, "");
         const base = telLimpio.length >= 7
             ? `tel:${telLimpio.slice(-10)}`
-            : `nom:${String(cliente || "")
-                .toLowerCase()
-                .normalize("NFD")
-                .replace(/[\u0300-\u036f]/g, "")
-                .replace(/[^a-z0-9]+/g, " ")
-                .trim()}`;
+            : `nom:${normalizarTexto(cliente)}`;
 
         if (!base || base === "tel:" || base === "nom:") return "";
 
@@ -260,6 +325,338 @@ async function iniciarPanel() {
     }
 
     // ======================================
+    // AUTOCOMPLETADO NOMBRES, BARRIOS Y SUMA EN VIVO
+    // ======================================
+
+    const inputPedidoCliente = document.getElementById("pedido-cliente");
+    const inputPedidoTelefono = document.getElementById("pedido-telefono");
+    const inputPedidoCiudad = document.getElementById("pedido-ciudad");
+    const inputPedidoBarrio = document.getElementById("pedido-barrio");
+    const inputPedidoDireccion = document.getElementById("pedido-direccion");
+    const selectPedidoProducto = document.getElementById("pedido-producto");
+    const inputPedidoCantidad = document.getElementById("pedido-cantidad");
+    const inputPedidoEnvio = document.getElementById("pedido-envio");
+
+    let resumenTotalesEl = document.getElementById("resumen-totales-pedido");
+    let avisoBarrioEl = document.getElementById("aviso-tarifa-barrio");
+    let listaSugerenciasClienteEl = document.getElementById("sugerencias-cliente-pedido");
+    let listaSugerenciasBarrioEl = document.getElementById("sugerencias-barrio-pedido");
+
+    function obtenerTarifaPorBarrio(barrioCrudo) {
+        const norm = normalizarTexto(barrioCrudo);
+        if (!norm) return null;
+
+        if (Object.prototype.hasOwnProperty.call(TARIFAS_BARRIOS_COP, norm)) {
+            return {
+                barrio: barrioCrudo.trim(),
+                tarifa: TARIFAS_BARRIOS_COP[norm],
+                coincidenciaExacta: true
+            };
+        }
+
+        const claves = Object.keys(TARIFAS_BARRIOS_COP);
+        for (const clave of claves) {
+            const claveNorm = normalizarTexto(clave);
+            if (norm.includes(claveNorm) || claveNorm.includes(norm)) {
+                return {
+                    barrio: barrioCrudo.trim(),
+                    tarifa: TARIFAS_BARRIOS_COP[clave],
+                    coincidenciaExacta: false
+                };
+            }
+        }
+
+        const ciudadNorm = normalizarTexto(inputPedidoCiudad?.value || "Cali");
+        if (ciudadNorm.includes("jamundi")) return { barrio: barrioCrudo.trim(), tarifa: 14000, coincidenciaExacta: false };
+        if (ciudadNorm.includes("yumbo")) return { barrio: barrioCrudo.trim(), tarifa: 14000, coincidenciaExacta: false };
+        if (ciudadNorm.includes("palmira")) return { barrio: barrioCrudo.trim(), tarifa: 18000, coincidenciaExacta: false };
+        if (ciudadNorm.includes("candelaria")) return { barrio: barrioCrudo.trim(), tarifa: 14000, coincidenciaExacta: false };
+
+        return { barrio: barrioCrudo.trim(), tarifa: 9000, coincidenciaExacta: false };
+    }
+
+    function obtenerClientesConocidos() {
+        const mapa = new Map();
+        pedidos.forEach(p => {
+            if (!p || esDatoClienteBorrado(p.cliente)) return;
+            const nombre = String(p.cliente || "").trim();
+            if (!nombre) return;
+            const clave = normalizarTexto(nombre);
+            if (!clave) return;
+
+            if (!mapa.has(clave)) {
+                const dirLimpia = String(p.direccion || "").replace(/,\s*B\/\s*[^()]+/i, "").trim();
+                mapa.set(clave, {
+                    nombre,
+                    telefono: p.telefono && p.telefono !== "—" ? String(p.telefono) : "",
+                    ciudad: p.ciudad || "Cali",
+                    barrio: p.barrio || "",
+                    direccion: dirLimpia && dirLimpia !== "—" ? dirLimpia : "",
+                    compras: 1
+                });
+            } else {
+                mapa.get(clave).compras += 1;
+            }
+        });
+        return Array.from(mapa.values());
+    }
+
+    function aplicarClienteSeleccionado(cli) {
+        if (!cli) return;
+        if (inputPedidoCliente) inputPedidoCliente.value = cli.nombre;
+        if (inputPedidoTelefono && cli.telefono) inputPedidoTelefono.value = cli.telefono;
+        if (inputPedidoCiudad && cli.ciudad) inputPedidoCiudad.value = cli.ciudad;
+        if (inputPedidoDireccion && cli.direccion) inputPedidoDireccion.value = cli.direccion;
+        if (inputPedidoBarrio && cli.barrio) {
+            inputPedidoBarrio.value = cli.barrio;
+            envioEditadoManualmente = false;
+            aplicarTarifaBarrioSiCorresponde();
+        }
+        if (listaSugerenciasClienteEl) {
+            listaSugerenciasClienteEl.innerHTML = "";
+            listaSugerenciasClienteEl.hidden = true;
+        }
+        actualizarSumaEnVivo();
+    }
+
+    function renderizarSugerenciasCliente() {
+        if (!listaSugerenciasClienteEl || !inputPedidoCliente) return;
+        const q = normalizarTexto(inputPedidoCliente.value);
+        const conocidos = obtenerClientesConocidos();
+
+        const matches = q
+            ? conocidos.filter(c =>
+                normalizarTexto(c.nombre).includes(q)
+                || normalizarTexto(c.telefono).includes(q)
+            )
+            : conocidos.slice(0, 5);
+
+        if (!matches.length || !q) {
+            listaSugerenciasClienteEl.innerHTML = "";
+            listaSugerenciasClienteEl.hidden = true;
+            return;
+        }
+
+        const yaExacto = matches.some(m => normalizarTexto(m.nombre) === q && matches.length === 1);
+        if (yaExacto) {
+            listaSugerenciasClienteEl.innerHTML = "";
+            listaSugerenciasClienteEl.hidden = true;
+            return;
+        }
+
+        listaSugerenciasClienteEl.hidden = false;
+        listaSugerenciasClienteEl.innerHTML = matches.slice(0, 6).map((c, idx) => `
+            <button
+                type="button"
+                class="item-sugerencia-cliente"
+                data-idx="${idx}"
+                style="display:block;width:100%;text-align:left;padding:7px 10px;border:none;border-bottom:1px solid #eee;background:#fff;cursor:pointer;font-size:13px;"
+            >
+                <strong>${escapar(c.nombre)}</strong>
+                ${c.telefono ? `<span style="opacity:0.75;"> · ${escapar(c.telefono)}</span>` : ""}
+                ${c.barrio ? `<span style="opacity:0.75;"> · B/ ${escapar(c.barrio)}</span>` : ""}
+            </button>
+        `).join("");
+
+        listaSugerenciasClienteEl.querySelectorAll(".item-sugerencia-cliente").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const elegido = matches[Number(btn.dataset.idx)];
+                if (elegido) aplicarClienteSeleccionado(elegido);
+            });
+        });
+    }
+
+    function renderizarSugerenciasBarrio() {
+        if (!listaSugerenciasBarrioEl || !inputPedidoBarrio) return;
+        const q = normalizarTexto(inputPedidoBarrio.value);
+        if (!q) {
+            listaSugerenciasBarrioEl.innerHTML = "";
+            listaSugerenciasBarrioEl.hidden = true;
+            return;
+        }
+
+        const unicos = new Map();
+        Object.entries(TARIFAS_BARRIOS_COP).forEach(([clave, valor]) => {
+            const normClave = normalizarTexto(clave);
+            if (!unicos.has(normClave) || /[éíóáñ]/.test(clave)) {
+                const titulo = clave.replace(/\b\w/g, l => l.toUpperCase());
+                unicos.set(normClave, { nombre: titulo, tarifa: valor });
+            }
+        });
+
+        const matches = Array.from(unicos.values()).filter(item =>
+            normalizarTexto(item.nombre).includes(q)
+        );
+
+        if (!matches.length) {
+            listaSugerenciasBarrioEl.innerHTML = "";
+            listaSugerenciasBarrioEl.hidden = true;
+            return;
+        }
+
+        listaSugerenciasBarrioEl.hidden = false;
+        listaSugerenciasBarrioEl.innerHTML = matches.slice(0, 6).map((item, idx) => `
+            <button
+                type="button"
+                class="item-sugerencia-barrio"
+                data-idx="${idx}"
+                style="display:flex;justify-content:space-between;width:100%;text-align:left;padding:7px 10px;border:none;border-bottom:1px solid #eee;background:#fff;cursor:pointer;font-size:13px;"
+            >
+                <span>${escapar(item.nombre)}</span>
+                <strong>${formatearPrecio(item.tarifa)}</strong>
+            </button>
+        `).join("");
+
+        listaSugerenciasBarrioEl.querySelectorAll(".item-sugerencia-barrio").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const elegido = matches[Number(btn.dataset.idx)];
+                if (!elegido) return;
+                inputPedidoBarrio.value = elegido.nombre;
+                envioEditadoManualmente = false;
+                if (inputPedidoEnvio) {
+                    inputPedidoEnvio.value = String(elegido.tarifa);
+                }
+                if (avisoBarrioEl) {
+                    avisoBarrioEl.textContent = `Tarifa aplicada para ${elegido.nombre}: ${formatearPrecio(elegido.tarifa)}`;
+                }
+                listaSugerenciasBarrioEl.innerHTML = "";
+                listaSugerenciasBarrioEl.hidden = true;
+                actualizarSumaEnVivo();
+            });
+        });
+    }
+
+    function aplicarTarifaBarrioSiCorresponde(forzarActualizacion = false) {
+        if (!inputPedidoBarrio || !inputPedidoEnvio) return;
+        const textoBarrio = inputPedidoBarrio.value.trim();
+
+        if (!textoBarrio) {
+            if (!envioEditadoManualmente || forzarActualizacion) {
+                inputPedidoEnvio.value = "0";
+            }
+            if (avisoBarrioEl) avisoBarrioEl.textContent = "";
+            actualizarSumaEnVivo();
+            return;
+        }
+
+        const resultado = obtenerTarifaPorBarrio(textoBarrio);
+        if (!resultado) return;
+
+        if (!envioEditadoManualmente || forzarActualizacion) {
+            inputPedidoEnvio.value = String(resultado.tarifa);
+        }
+
+        if (avisoBarrioEl) {
+            avisoBarrioEl.textContent = resultado.coincidenciaExacta
+                ? `Domicilio sugerido para "${resultado.barrio}": ${formatearPrecio(resultado.tarifa)}`
+                : `Domicilio estimado para "${resultado.barrio}": ${formatearPrecio(resultado.tarifa)} (puedes ajustarlo si deseas)`;
+        }
+
+        actualizarSumaEnVivo();
+    }
+
+    function actualizarSumaEnVivo() {
+        const prodId = selectPedidoProducto?.value || "";
+        const prod = productos.find(p => String(p.id) === String(prodId));
+        const precioUnitario = Number(prod?.precio_venta) || 0;
+        const cantidad = Math.max(1, Math.floor(Number(inputPedidoCantidad?.value) || 1));
+        const domicilio = Math.max(0, Number(inputPedidoEnvio?.value) || 0);
+        const subtotal = precioUnitario * cantidad;
+        const total = subtotal + domicilio;
+
+        if (!resumenTotalesEl && formNuevoPedido) {
+            resumenTotalesEl = document.createElement("div");
+            resumenTotalesEl.id = "resumen-totales-pedido";
+            resumenTotalesEl.style.cssText = "margin:12px 0;padding:10px 14px;border-radius:8px;background:#f8f5f0;border:1px solid #e2d9cb;display:flex;flex-wrap:wrap;gap:16px;align-items:center;font-size:14px;";
+            const accionesEl = formNuevoPedido.querySelector(".acciones-pedido, .form-acciones, button[type='submit']")?.parentElement;
+            if (accionesEl && accionesEl !== formNuevoPedido) {
+                formNuevoPedido.insertBefore(resumenTotalesEl, accionesEl);
+            } else {
+                formNuevoPedido.appendChild(resumenTotalesEl);
+            }
+        }
+
+        if (resumenTotalesEl) {
+            resumenTotalesEl.innerHTML = `
+                <span><strong>Producto:</strong> ${formatearPrecio(precioUnitario)}</span>
+                <span><strong>Subtotal (${cantidad} und.):</strong> ${formatearPrecio(subtotal)}</span>
+                <span><strong>Domicilio:</strong> ${formatearPrecio(domicilio)}</span>
+                <span style="font-size:15px;"><strong>Total a cobrar: ${formatearPrecio(total)}</strong></span>
+            `;
+        }
+    }
+
+    function prepararControlesFormularioPedido() {
+        if (inputPedidoCliente && !listaSugerenciasClienteEl) {
+            inputPedidoCliente.setAttribute("autocomplete", "off");
+            listaSugerenciasClienteEl = document.createElement("div");
+            listaSugerenciasClienteEl.id = "sugerencias-cliente-pedido";
+            listaSugerenciasClienteEl.hidden = true;
+            listaSugerenciasClienteEl.style.cssText = "position:relative;z-index:20;background:#fff;border:1px solid #d4cbbd;border-radius:6px;margin-top:4px;box-shadow:0 4px 12px rgba(0,0,0,0.08);max-height:200px;overflow-y:auto;";
+            inputPedidoCliente.insertAdjacentElement("afterend", listaSugerenciasClienteEl);
+        }
+
+        if (inputPedidoBarrio && !listaSugerenciasBarrioEl) {
+            inputPedidoBarrio.setAttribute("autocomplete", "off");
+            listaSugerenciasBarrioEl = document.createElement("div");
+            listaSugerenciasBarrioEl.id = "sugerencias-barrio-pedido";
+            listaSugerenciasBarrioEl.hidden = true;
+            listaSugerenciasBarrioEl.style.cssText = "position:relative;z-index:20;background:#fff;border:1px solid #d4cbbd;border-radius:6px;margin-top:4px;box-shadow:0 4px 12px rgba(0,0,0,0.08);max-height:200px;overflow-y:auto;";
+            inputPedidoBarrio.insertAdjacentElement("afterend", listaSugerenciasBarrioEl);
+
+            avisoBarrioEl = document.createElement("small");
+            avisoBarrioEl.id = "aviso-tarifa-barrio";
+            avisoBarrioEl.style.cssText = "display:block;margin-top:4px;opacity:0.85;";
+            listaSugerenciasBarrioEl.insertAdjacentElement("afterend", avisoBarrioEl);
+        }
+
+        actualizarSumaEnVivo();
+    }
+
+    inputPedidoCliente?.addEventListener("input", renderizarSugerenciasCliente);
+    inputPedidoCliente?.addEventListener("focus", renderizarSugerenciasCliente);
+    inputPedidoCliente?.addEventListener("blur", () => {
+        setTimeout(() => {
+            if (listaSugerenciasClienteEl) listaSugerenciasClienteEl.hidden = true;
+        }, 160);
+    });
+
+    inputPedidoBarrio?.addEventListener("input", () => {
+        envioEditadoManualmente = false;
+        renderizarSugerenciasBarrio();
+        aplicarTarifaBarrioSiCorresponde(false);
+    });
+    inputPedidoBarrio?.addEventListener("change", () => {
+        envioEditadoManualmente = false;
+        aplicarTarifaBarrioSiCorresponde(true);
+    });
+    inputPedidoBarrio?.addEventListener("blur", () => {
+        setTimeout(() => {
+            if (listaSugerenciasBarrioEl) listaSugerenciasBarrioEl.hidden = true;
+            aplicarTarifaBarrioSiCorresponde(false);
+        }, 160);
+    });
+
+    inputPedidoCiudad?.addEventListener("input", () => {
+        if (!envioEditadoManualmente && inputPedidoBarrio?.value.trim()) {
+            aplicarTarifaBarrioSiCorresponde(true);
+        }
+    });
+
+    selectPedidoProducto?.addEventListener("change", actualizarSumaEnVivo);
+    inputPedidoCantidad?.addEventListener("input", actualizarSumaEnVivo);
+    inputPedidoCantidad?.addEventListener("change", actualizarSumaEnVivo);
+
+    inputPedidoEnvio?.addEventListener("input", () => {
+        envioEditadoManualmente = true;
+        actualizarSumaEnVivo();
+    });
+    inputPedidoEnvio?.addEventListener("change", () => {
+        envioEditadoManualmente = true;
+        actualizarSumaEnVivo();
+    });
+
+    // ======================================
     // NAVEGACIÓN ENTRE VISTAS / PESTAÑAS
     // ======================================
 
@@ -277,6 +674,7 @@ async function iniciarPanel() {
 
         if (idVista === "vista-pedidos") {
             poblarSelectProductosPedido();
+            prepararControlesFormularioPedido();
             await sincronizarPedidosYNotificaciones();
             await purgarDatosClientesAntiguos(false);
             mostrarNotificacionesTienda();
@@ -297,210 +695,6 @@ async function iniciarPanel() {
     });
 
     // ======================================
-    // LECTOR DE CÓDIGOS (PC FÍSICO + CELULAR + MANUAL)
-    // ======================================
-
-    const inputCodigoBarras = document.getElementById("producto-codigo");
-    const btnCamaraCodigo = document.getElementById("btn-escanear-codigo-camara");
-    const btnCerrarCamaraCodigo = document.getElementById("btn-cerrar-camara-producto");
-    const contenedorCamaraCodigo = document.getElementById("contenedor-camara-producto");
-    const estadoLectorCodigo = document.getElementById("estado-lector-codigo");
-
-    let escannerCamara = null;
-    let camaraEncendida = false;
-    let ultimoCodigoEscaneado = "";
-    let tiempoUltimoEscaneo = 0;
-    let bufferTecladoLector = "";
-    let timerTecladoLector = null;
-
-    function actualizarEstadoLector(texto) {
-        if (estadoLectorCodigo) {
-            estadoLectorCodigo.textContent = texto;
-        }
-    }
-
-    function emitirBipLector() {
-        try {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return;
-            const ctx = new AudioCtx();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(1046.5, ctx.currentTime);
-            gain.gain.setValueAtTime(0.08, ctx.currentTime);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.07);
-        } catch (_) {}
-    }
-
-    function cargarProductoEnFormulario(prod, sumarStock = false) {
-        if (!prod) return;
-        productoEnEdicion = prod;
-
-        document.getElementById("producto-nombre").value = prod.nombre || "";
-        document.getElementById("producto-descripcion").value = prod.descripcion || "";
-        document.getElementById("producto-categoria").value = prod.categoria_id || "";
-        document.getElementById("producto-proveedor").value = prod.proveedor || "";
-        document.getElementById("producto-costo").value = prod.costo_compra ?? 0;
-        document.getElementById("producto-precio").value = prod.precio_venta ?? 0;
-
-        const stockActual = Number(prod.existencias) || 0;
-        document.getElementById("producto-stock").value = sumarStock
-            ? stockActual + 1
-            : stockActual;
-        document.getElementById("producto-stock-minimo").value = prod.stock_minimo ?? 2;
-        if (inputCodigoBarras) {
-            inputCodigoBarras.value = prod.codigo_barras || "";
-        }
-
-        document.getElementById("producto-activo").checked = !!prod.activo;
-        const prodPublicado = document.getElementById("producto-publicado");
-        if (prodPublicado) prodPublicado.checked = !!prod.activo;
-        if (productoDestacado) productoDestacado.checked = !!prod.es_destacado;
-        if (productoNovedad) productoNovedad.checked = !!prod.es_novedad;
-
-        vistaPrincipal.innerHTML = prod.imagen_url
-            ? `<img src="${escapar(prod.imagen_url)}" style="max-width:150px;max-height:150px;object-fit:contain">`
-            : "";
-
-        const adicionales = Array.isArray(prod.imagenes_adicionales)
-            ? prod.imagenes_adicionales
-            : [];
-        vistaAdicionales.innerHTML = adicionales.map(url =>
-            `<img src="${escapar(url)}" style="max-width:120px;max-height:120px;object-fit:contain">`
-        ).join("");
-
-        botonGuardar.textContent = "ACTUALIZAR PRODUCTO";
-    }
-
-    function aplicarCodigoAlFormulario(codigoCrudo) {
-        const codigo = String(codigoCrudo || "").trim();
-        if (!codigo || !inputCodigoBarras) return;
-
-        const ahora = Date.now();
-        if (codigo === ultimoCodigoEscaneado && ahora - tiempoUltimoEscaneo < 800) {
-            return;
-        }
-        ultimoCodigoEscaneado = codigo;
-        tiempoUltimoEscaneo = ahora;
-
-        inputCodigoBarras.value = codigo;
-        emitirBipLector();
-
-        const existente = productos.find(
-            p => String(p.codigo_barras || "").trim() === codigo
-        );
-
-        if (existente) {
-            cargarProductoEnFormulario(existente, true);
-            actualizarEstadoLector(
-                `Encontrado: "${existente.nombre}". Stock actualizado a ${Number(existente.existencias) + 1} (revisa y guarda).`
-            );
-        } else {
-            actualizarEstadoLector(`Código ${codigo} listo. Completa el producto y guarda.`);
-            const inputNombre = document.getElementById("producto-nombre");
-            if (inputNombre && !inputNombre.value.trim()) {
-                inputNombre.focus();
-            }
-        }
-    }
-
-    inputCodigoBarras?.addEventListener("keydown", evento => {
-        if (evento.key === "Enter") {
-            evento.preventDefault();
-            aplicarCodigoAlFormulario(inputCodigoBarras.value);
-        }
-    });
-
-    document.addEventListener("keydown", evento => {
-        if (!modal || modal.hidden) return;
-        const activo = document.activeElement;
-        if (activo === inputCodigoBarras) return;
-
-        const etiquetaActiva = activo?.tagName || "";
-        if (["INPUT", "TEXTAREA", "SELECT"].includes(etiquetaActiva)) return;
-
-        if (evento.key === "Enter" && bufferTecladoLector.length >= 3) {
-            evento.preventDefault();
-            aplicarCodigoAlFormulario(bufferTecladoLector);
-            bufferTecladoLector = "";
-            return;
-        }
-
-        if (evento.key.length === 1) {
-            bufferTecladoLector += evento.key;
-            clearTimeout(timerTecladoLector);
-            timerTecladoLector = setTimeout(() => {
-                bufferTecladoLector = "";
-            }, 80);
-        }
-    });
-
-    async function iniciarCamaraCodigo() {
-        if (!contenedorCamaraCodigo || camaraEncendida) return;
-        if (typeof Html5Qrcode === "undefined") {
-            actualizarEstadoLector("Lector de cámara no disponible. Escribe el código manual.");
-            return;
-        }
-
-        contenedorCamaraCodigo.hidden = false;
-        actualizarEstadoLector("Abriendo cámara...");
-
-        try {
-            escannerCamara = new Html5Qrcode("lector-camara-producto");
-            await escannerCamara.start(
-                { facingMode: "environment" },
-                {
-                    fps: 12,
-                    qrbox: { width: 250, height: 120 },
-                    aspectRatio: 1.5
-                },
-                async textoDecodificado => {
-                    aplicarCodigoAlFormulario(textoDecodificado);
-                    await detenerCamaraCodigo();
-                },
-                () => {}
-            );
-            camaraEncendida = true;
-            actualizarEstadoLector("Apunta al código de barras...");
-        } catch (err) {
-            console.error("Error iniciando cámara:", err);
-            contenedorCamaraCodigo.hidden = true;
-            actualizarEstadoLector("Sin permiso de cámara. Usa lector físico o escritura manual.");
-        }
-    }
-
-    async function detenerCamaraCodigo() {
-        if (escannerCamara && camaraEncendida) {
-            try {
-                await escannerCamara.stop();
-                escannerCamara.clear();
-            } catch (err) {
-                console.warn("Error deteniendo cámara:", err);
-            }
-        }
-        camaraEncendida = false;
-        if (contenedorCamaraCodigo) {
-            contenedorCamaraCodigo.hidden = true;
-        }
-    }
-
-    btnCamaraCodigo?.addEventListener("click", () => {
-        if (camaraEncendida) {
-            detenerCamaraCodigo();
-        } else {
-            iniciarCamaraCodigo();
-        }
-    });
-
-    btnCerrarCamaraCodigo?.addEventListener("click", detenerCamaraCodigo);
-    botonCerrar?.addEventListener("click", detenerCamaraCodigo);
-    botonCancelar?.addEventListener("click", detenerCamaraCodigo);
-
-    // ======================================
     // CARGAR CATEGORÍAS REALES
     // ======================================
 
@@ -515,8 +709,7 @@ async function iniciarPanel() {
 
         categorias = data || [];
 
-        const selectCategoria =
-            document.getElementById("producto-categoria");
+        const selectCategoria = document.getElementById("producto-categoria");
 
         if (selectCategoria) {
             selectCategoria.innerHTML = `
@@ -546,9 +739,7 @@ async function iniciarPanel() {
     // ======================================
 
     async function cargarProductos() {
-        lista.innerHTML = `
-            <p class="mensaje-admin">Cargando inventario...</p>
-        `;
+        lista.innerHTML = `<p class="mensaje-admin">Cargando inventario...</p>`;
 
         try {
             const { data, error } = await db
@@ -578,15 +769,10 @@ async function iniciarPanel() {
             if (error) throw error;
 
             productos = (data || []).map(producto => {
-                const categoria = categorias.find(
-                    item => item.id === producto.categoria_id
-                );
-
+                const categoria = categorias.find(item => item.id === producto.categoria_id);
                 return {
                     ...producto,
-                    categoria_nombre: categoria
-                        ? categoria.nombre
-                        : "Sin categoría"
+                    categoria_nombre: categoria ? categoria.nombre : "Sin categoría"
                 };
             });
 
@@ -595,15 +781,14 @@ async function iniciarPanel() {
             actualizarResumen();
             mostrarProductos();
             poblarSelectProductosPedido();
+            actualizarSumaEnVivo();
             actualizarMetricasYRanking();
 
         } catch (error) {
             console.error("Error cargando inventario:", error);
-
             lista.innerHTML = `
                 <p class="mensaje-admin">
-                    No fue posible cargar los productos:
-                    ${escapar(error.message)}
+                    No fue posible cargar los productos: ${escapar(error.message)}
                 </p>
             `;
         }
@@ -632,40 +817,26 @@ async function iniciarPanel() {
         const categoriaId = filtro?.value || "";
 
         const filtrados = productos.filter(p => {
-            const coincideNombre =
-                (p.nombre || "").toLowerCase().includes(texto);
-
-            const coincideCodigo =
-                (p.codigo_barras || "").toLowerCase().includes(texto);
-
-            const coincideCategoria =
-                !categoriaId || p.categoria_id === categoriaId;
-
+            const coincideNombre = (p.nombre || "").toLowerCase().includes(texto);
+            const coincideCodigo = (p.codigo_barras || "").toLowerCase().includes(texto);
+            const coincideCategoria = !categoriaId || p.categoria_id === categoriaId;
             return (coincideNombre || coincideCodigo) && coincideCategoria;
         });
 
         if (!filtrados.length) {
-            lista.innerHTML = `
-                <p class="mensaje-admin">
-                    No se encontraron productos.
-                </p>
-            `;
+            lista.innerHTML = `<p class="mensaje-admin">No se encontraron productos.</p>`;
             return;
         }
 
         lista.innerHTML = filtrados.map(p => {
             const imagenes = [
                 p.imagen_url,
-                ...(Array.isArray(p.imagenes_adicionales)
-                    ? p.imagenes_adicionales
-                    : [])
+                ...(Array.isArray(p.imagenes_adicionales) ? p.imagenes_adicionales : [])
             ].filter(Boolean);
 
             return `
                 <article class="producto-admin-card">
-
                     <div class="producto-admin-info">
-
                         ${p.imagen_url ? `
                             <img
                                 src="${escapar(p.imagen_url)}"
@@ -673,30 +844,15 @@ async function iniciarPanel() {
                                 class="producto-admin-imagen"
                             >
                         ` : ""}
-
                         <div>
-
                             <h3>${escapar(p.nombre)}</h3>
-
-                            <p>
-                                ${escapar(p.categoria_nombre)}
-                            </p>
-
-                            <strong>
-                                ${formatearPrecio(p.precio_venta)}
-                            </strong>
-
-                            <p>
-                                Stock: ${Number(p.existencias) || 0}
-                            </p>
-
+                            <p>${escapar(p.categoria_nombre)}</p>
+                            <strong>${formatearPrecio(p.precio_venta)}</strong>
+                            <p>Stock: ${Number(p.existencias) || 0}</p>
                             <small>
-                                ${p.activo ? "Activo" : "Inactivo"}
-                                · ${imagenes.length} fotografía(s)
+                                ${p.activo ? "Activo" : "Inactivo"} · ${imagenes.length} fotografía(s)
                             </small>
-
                         </div>
-
                     </div>
 
                     <button
@@ -708,230 +864,318 @@ async function iniciarPanel() {
                     </button>
 
                     <div class="acciones-producto-admin">
-
                         <button
                             type="button"
                             class="boton-editar-producto"
-                            data-id="${escapar(p.id)}">
+                            data-id="${escapar(p.id)}"
+                        >
                             Editar producto
                         </button>
-
                         <button
                             type="button"
                             class="boton-eliminar-producto"
-                            data-id="${escapar(p.id)}">
+                            data-id="${escapar(p.id)}"
+                        >
                             Eliminar
                         </button>
-
                     </div>
-
                 </article>
             `;
         }).join("");
 
-        lista.querySelectorAll(".boton-imprimir-etiqueta")
-            .forEach(boton => {
-                boton.addEventListener("click", () => {
-                    const producto = productos.find(
-                        p => String(p.id) === String(boton.dataset.id)
-                    );
-                    if (producto) imprimirEtiqueta(producto);
-                });
+        lista.querySelectorAll(".boton-imprimir-etiqueta").forEach(boton => {
+            boton.addEventListener("click", () => {
+                const producto = productos.find(p => String(p.id) === String(boton.dataset.id));
+                if (producto) imprimirEtiqueta(producto);
             });
+        });
 
-        lista.querySelectorAll(".boton-editar-producto")
-            .forEach(boton => {
-                boton.addEventListener("click", () => {
-                    const p = productos.find(
-                        item => String(item.id) === String(boton.dataset.id)
-                    );
+        lista.querySelectorAll(".boton-editar-producto").forEach(boton => {
+            boton.addEventListener("click", () => {
+                const p = productos.find(item => String(item.id) === String(boton.dataset.id));
+                if (!p) return;
 
-                    if (!p) return;
+                productoEnEdicion = p;
+                formulario.reset();
 
-                    formulario.reset();
-                    imagenPrincipal.value = "";
-                    imagenesAdicionales.value = "";
-                    cargarProductoEnFormulario(p, false);
-                    actualizarEstadoLector("Listo para lector físico (PC), cámara (celular) o escritura manual.");
-                    mensaje.textContent = "";
-                    modal.hidden = false;
-                });
+                document.getElementById("producto-nombre").value = p.nombre || "";
+                document.getElementById("producto-descripcion").value = p.descripcion || "";
+                document.getElementById("producto-categoria").value = p.categoria_id || "";
+                const provEl = document.getElementById("producto-proveedor");
+                if (provEl) provEl.value = p.proveedor || "";
+                document.getElementById("producto-costo").value = p.costo_compra ?? 0;
+                document.getElementById("producto-precio").value = p.precio_venta ?? 0;
+                document.getElementById("producto-stock").value = p.existencias ?? 0;
+                document.getElementById("producto-stock-minimo").value = p.stock_minimo ?? 2;
+                document.getElementById("producto-codigo").value = p.codigo_barras || "";
+
+                document.getElementById("producto-activo").checked = !!p.activo;
+                const pubEl = document.getElementById("producto-publicado");
+                if (pubEl) pubEl.checked = !!p.activo;
+                if (productoDestacado) productoDestacado.checked = !!p.es_destacado;
+                if (productoNovedad) productoNovedad.checked = !!p.es_novedad;
+
+                imagenPrincipal.value = "";
+                imagenesAdicionales.value = "";
+
+                vistaPrincipal.innerHTML = p.imagen_url
+                    ? `<img src="${escapar(p.imagen_url)}" style="max-width:150px;max-height:150px;object-fit:contain">`
+                    : "";
+
+                const adicionales = Array.isArray(p.imagenes_adicionales) ? p.imagenes_adicionales : [];
+                vistaAdicionales.innerHTML = adicionales.map(url =>
+                    `<img src="${escapar(url)}" style="max-width:120px;max-height:120px;object-fit:contain">`
+                ).join("");
+
+                mensaje.textContent = "";
+                botonGuardar.textContent = "ACTUALIZAR PRODUCTO";
+                modal.hidden = false;
             });
+        });
 
-        lista.querySelectorAll(".boton-eliminar-producto")
-            .forEach(boton => {
-                boton.addEventListener("click", async () => {
-                    const p = productos.find(
-                        item => String(item.id) === String(boton.dataset.id)
-                    );
+        lista.querySelectorAll(".boton-eliminar-producto").forEach(boton => {
+            boton.addEventListener("click", async () => {
+                const p = productos.find(item => String(item.id) === String(boton.dataset.id));
+                if (!p) return;
 
-                    if (!p) return;
+                if (!confirm(`¿Deseas eliminar "${p.nombre}"?`)) return;
 
-                    if (!confirm(`¿Deseas eliminar "${p.nombre}"?`)) return;
+                try {
+                    boton.disabled = true;
+                    const { error } = await db
+                        .from("productos")
+                        .delete()
+                        .eq("id", p.id);
 
-                    try {
-                        boton.disabled = true;
+                    if (error) throw error;
 
-                        const { error } = await db
-                            .from("productos")
-                            .delete()
-                            .eq("id", p.id);
-
-                        if (error) throw error;
-
-                        alert("Producto eliminado correctamente.");
-                        await cargarProductos();
-
-                    } catch (error) {
-                        console.error("Error eliminando:", error);
-                        alert("No se pudo eliminar: " + error.message);
-                        boton.disabled = false;
-                    }
-                });
+                    alert("Producto eliminado correctamente.");
+                    await cargarProductos();
+                } catch (error) {
+                    console.error("Error eliminando:", error);
+                    alert("No se pudo eliminar: " + error.message);
+                    boton.disabled = false;
+                }
             });
+        });
     }
 
     buscar?.addEventListener("input", mostrarProductos);
     filtro?.addEventListener("change", mostrarProductos);
 
     // ======================================
-    // SUBIR IMÁGENES Y GUARDAR PRODUCTO
+    // PREVISUALIZAR, VALIDAR Y SUBIR FOTOGRAFÍAS
     // ======================================
 
-    async function subirImagenProducto(archivo, prefijo = "prod") {
-        if (!archivo) return null;
+    function mostrarVistaPrincipal() {
+        if (!vistaPrincipal || !imagenPrincipal) return;
+        const archivo = imagenPrincipal.files?.[0];
+        vistaPrincipal.innerHTML = "";
+        if (!archivo) return;
 
-        if (!["image/jpeg", "image/png", "image/webp"].includes(archivo.type)) {
+        const imagen = document.createElement("img");
+        imagen.src = URL.createObjectURL(archivo);
+        imagen.alt = "Fotografía principal";
+        imagen.style.maxWidth = "150px";
+        imagen.style.maxHeight = "150px";
+        imagen.style.objectFit = "contain";
+        vistaPrincipal.appendChild(imagen);
+    }
+
+    function mostrarVistasAdicionales() {
+        if (!vistaAdicionales || !imagenesAdicionales) return;
+        const archivos = Array.from(imagenesAdicionales.files || []);
+        vistaAdicionales.innerHTML = "";
+
+        if (archivos.length > MAX_IMAGENES_ADICIONALES) {
+            imagenesAdicionales.value = "";
+            alert("Solo puedes seleccionar dos fotografías adicionales.");
+            return;
+        }
+
+        archivos.forEach((archivo, indice) => {
+            const imagen = document.createElement("img");
+            imagen.src = URL.createObjectURL(archivo);
+            imagen.alt = `Fotografía adicional ${indice + 1}`;
+            imagen.style.maxWidth = "120px";
+            imagen.style.maxHeight = "120px";
+            imagen.style.objectFit = "contain";
+            vistaAdicionales.appendChild(imagen);
+        });
+    }
+
+    imagenPrincipal?.addEventListener("change", mostrarVistaPrincipal);
+    imagenesAdicionales?.addEventListener("change", mostrarVistasAdicionales);
+
+    function validarImagen(archivo) {
+        const tiposPermitidos = ["image/jpeg", "image/png", "image/webp"];
+        if (!tiposPermitidos.includes(archivo.type)) {
             throw new Error("Solo se permiten imágenes JPG, PNG o WEBP.");
         }
-
         if (archivo.size > MAX_TAMANO_IMAGEN) {
-            throw new Error("Cada imagen debe pesar máximo 5 MB.");
+            throw new Error("Cada fotografía debe pesar máximo 5 MB.");
         }
+    }
 
-        const extension = (archivo.name.split(".").pop() || "jpg").toLowerCase();
-        const ruta = `${prefijo}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
+    async function subirImagen(archivo) {
+        validarImagen(archivo);
+
+        const extension = archivo.name
+            .split(".")
+            .pop()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "") || "jpg";
+
+        const nombreArchivo = `${crypto.randomUUID()}.${extension}`;
+        const ruta = `productos/${nombreArchivo}`;
 
         const { error } = await db.storage
             .from(BUCKET)
             .upload(ruta, archivo, {
                 cacheControl: "3600",
-                upsert: false
+                upsert: false,
+                contentType: archivo.type
             });
 
         if (error) throw error;
 
-        const { data: urlData } = db.storage
+        const { data } = db.storage
             .from(BUCKET)
             .getPublicUrl(ruta);
 
-        return urlData?.publicUrl || null;
+        return {
+            ruta,
+            url: data.publicUrl
+        };
     }
 
-    imagenPrincipal?.addEventListener("change", () => {
-        const archivo = imagenPrincipal.files?.[0];
-        if (!archivo) {
-            vistaPrincipal.innerHTML = "";
-            return;
+    async function limpiarImagenesSubidas(rutas) {
+        if (!rutas.length) return;
+        const { error } = await db.storage.from(BUCKET).remove(rutas);
+        if (error) {
+            console.error("No se pudieron limpiar las imágenes:", error);
         }
-        const reader = new FileReader();
-        reader.onload = () => {
-            vistaPrincipal.innerHTML = `<img src="${reader.result}" style="max-width:150px;max-height:150px;object-fit:contain">`;
-        };
-        reader.readAsDataURL(archivo);
-    });
+    }
 
-    imagenesAdicionales?.addEventListener("change", () => {
-        const archivos = Array.from(imagenesAdicionales.files || []).slice(0, MAX_IMAGENES_ADICIONALES);
-        vistaAdicionales.innerHTML = "";
-        archivos.forEach(archivo => {
-            const reader = new FileReader();
-            reader.onload = () => {
-                vistaAdicionales.innerHTML += `<img src="${reader.result}" style="max-width:120px;max-height:120px;object-fit:contain">`;
-            };
-            reader.readAsDataURL(archivo);
-        });
-    });
-
-    botonNuevo?.addEventListener("click", () => {
+    function abrirFormularioProducto() {
         productoEnEdicion = null;
         formulario.reset();
+        document.getElementById("producto-stock").value = 0;
+        document.getElementById("producto-stock-minimo").value = 2;
+        document.getElementById("producto-activo").checked = true;
+        const pubEl = document.getElementById("producto-publicado");
+        if (pubEl) pubEl.checked = true;
+        imagenPrincipal.value = "";
+        imagenesAdicionales.value = "";
         vistaPrincipal.innerHTML = "";
         vistaAdicionales.innerHTML = "";
-        actualizarEstadoLector("Listo para lector físico (PC), cámara (celular) o escritura manual.");
         mensaje.textContent = "";
         botonGuardar.textContent = "GUARDAR PRODUCTO";
         modal.hidden = false;
-    });
+    }
 
-    botonCerrar?.addEventListener("click", () => {
+    function cerrarFormularioProducto() {
         modal.hidden = true;
-    });
+    }
 
-    botonCancelar?.addEventListener("click", () => {
-        modal.hidden = true;
-    });
+    botonNuevo?.addEventListener("click", abrirFormularioProducto);
+    botonCerrar?.addEventListener("click", cerrarFormularioProducto);
+    botonCancelar?.addEventListener("click", cerrarFormularioProducto);
+
+    // ======================================
+    // GUARDAR / ACTUALIZAR PRODUCTO
+    // ======================================
 
     formulario.addEventListener("submit", async evento => {
         evento.preventDefault();
 
+        const rutasSubidas = [];
+        mensaje.style.color = "#A34E43";
+        mensaje.textContent = "";
+        botonGuardar.disabled = true;
+        botonGuardar.textContent = "GUARDANDO...";
+
         try {
-            botonGuardar.disabled = true;
-            mensaje.textContent = "Guardando producto...";
+            const archivoPrincipal = imagenPrincipal.files?.[0];
+            const archivosAdicionales = Array.from(imagenesAdicionales.files || []);
 
-            const nombre = document.getElementById("producto-nombre").value.trim();
+            if (!archivoPrincipal && !productoEnEdicion?.imagen_url) {
+                throw new Error("Selecciona la fotografía principal.");
+            }
+
+            if (archivosAdicionales.length > MAX_IMAGENES_ADICIONALES) {
+                throw new Error("Solo puedes subir dos fotografías adicionales.");
+            }
+
             const categoriaId = document.getElementById("producto-categoria").value;
-            const proveedor = document.getElementById("producto-proveedor").value;
-            const descripcion = document.getElementById("producto-descripcion").value.trim();
-            const costoCompra = Number(document.getElementById("producto-costo").value) || 0;
-            const precioVenta = Number(document.getElementById("producto-precio").value) || 0;
-            const existencias = Math.max(0, Math.floor(Number(document.getElementById("producto-stock").value) || 0));
-            const stockMinimo = Math.max(0, Math.floor(Number(document.getElementById("producto-stock-minimo").value) || 0));
-            const codigoBarras = document.getElementById("producto-codigo").value.trim() || null;
-            const activo = document.getElementById("producto-activo").checked;
-            const esDestacado = !!productoDestacado?.checked;
-            const esNovedad = !!productoNovedad?.checked;
+            if (!categoriaId) {
+                throw new Error("Selecciona una categoría.");
+            }
 
-            if (!nombre || !categoriaId || !proveedor) {
-                throw new Error("Completa los campos obligatorios.");
+            const costo = Number(document.getElementById("producto-costo").value);
+            const precio = Number(document.getElementById("producto-precio").value);
+            const existencias = Number(document.getElementById("producto-stock").value);
+            const stockMinimo = Number(document.getElementById("producto-stock-minimo").value);
+
+            if (
+                !Number.isFinite(costo) ||
+                !Number.isFinite(precio) ||
+                !Number.isInteger(existencias) ||
+                !Number.isInteger(stockMinimo) ||
+                costo < 0 ||
+                precio < 0 ||
+                existencias < 0 ||
+                stockMinimo < 0
+            ) {
+                throw new Error("Revisa los costos, precios y cantidades.");
             }
 
             let urlPrincipal = productoEnEdicion?.imagen_url || null;
-            const archivoPrincipal = imagenPrincipal?.files?.[0];
             if (archivoPrincipal) {
-                urlPrincipal = await subirImagenProducto(archivoPrincipal, "principal");
+                mensaje.textContent = "Subiendo fotografía principal...";
+                const principal = await subirImagen(archivoPrincipal);
+                rutasSubidas.push(principal.ruta);
+                urlPrincipal = principal.url;
             }
 
             let urlsAdicionales = Array.isArray(productoEnEdicion?.imagenes_adicionales)
                 ? [...productoEnEdicion.imagenes_adicionales]
                 : [];
 
-            const archivosExtra = Array.from(imagenesAdicionales?.files || []).slice(0, MAX_IMAGENES_ADICIONALES);
-            if (archivosExtra.length) {
-                const subidasExtra = [];
-                for (const file of archivosExtra) {
-                    const urlExtra = await subirImagenProducto(file, "galeria");
-                    if (urlExtra) subidasExtra.push(urlExtra);
+            if (archivosAdicionales.length) {
+                const subidas = [];
+                for (let i = 0; i < archivosAdicionales.length; i++) {
+                    mensaje.textContent = `Subiendo fotografía adicional ${i + 1}...`;
+                    const resultado = await subirImagen(archivosAdicionales[i]);
+                    rutasSubidas.push(resultado.ruta);
+                    subidas.push(resultado.url);
                 }
-                urlsAdicionales = subidasExtra;
+                urlsAdicionales = subidas;
             }
 
+            const pubEl = document.getElementById("producto-publicado");
+            const activo = pubEl
+                ? (document.getElementById("producto-activo").checked && pubEl.checked)
+                : document.getElementById("producto-activo").checked;
+
             const payload = {
-                nombre,
+                nombre: document.getElementById("producto-nombre").value.trim(),
+                descripcion: document.getElementById("producto-descripcion").value.trim(),
                 categoria_id: categoriaId,
-                proveedor,
-                descripcion: descripcion || null,
-                costo_compra: costoCompra,
-                precio_venta: precioVenta,
+                costo_compra: costo,
+                precio_venta: precio,
                 existencias,
                 stock_minimo: stockMinimo,
-                codigo_barras: codigoBarras,
+                codigo_barras: document.getElementById("producto-codigo").value.trim() || null,
                 imagen_url: urlPrincipal,
                 imagenes_adicionales: urlsAdicionales,
                 activo,
-                es_destacado: esDestacado,
-                es_novedad: esNovedad
+                es_novedad: productoNovedad ? !!productoNovedad.checked : false,
+                es_destacado: productoDestacado ? !!productoDestacado.checked : false,
+                en_oferta: false
             };
+
+            mensaje.textContent = "Guardando producto en la base de datos...";
 
             if (productoEnEdicion?.id) {
                 const { error } = await db
@@ -946,57 +1190,144 @@ async function iniciarPanel() {
                 if (error) throw error;
             }
 
-            modal.hidden = true;
-            alert("Producto guardado correctamente.");
+            mensaje.style.color = "#394E3C";
+            mensaje.textContent = "¡Producto guardado correctamente!";
+
             await cargarProductos();
+            productoEnEdicion = null;
+            formulario.reset();
+            vistaPrincipal.innerHTML = "";
+            vistaAdicionales.innerHTML = "";
+
+            setTimeout(() => {
+                cerrarFormularioProducto();
+            }, 900);
 
         } catch (error) {
             console.error("Error guardando producto:", error);
-            mensaje.textContent = "Error: " + (error.message || "No se pudo guardar.");
+            await limpiarImagenesSubidas(rutasSubidas);
+            mensaje.style.color = "#A34E43";
+            mensaje.textContent = "No se pudo guardar: " + error.message;
         } finally {
             botonGuardar.disabled = false;
+            botonGuardar.textContent = productoEnEdicion ? "ACTUALIZAR PRODUCTO" : "GUARDAR PRODUCTO";
         }
     });
 
+    // ======================================
+    // IMPRIMIR ETIQUETA POS-80C
+    // ======================================
+
     function imprimirEtiqueta(producto) {
-        const codigo = producto.codigo_barras || producto.sku || producto.id || "SKENZI";
-        const ventana = window.open("", "_blank", "width=420,height=320");
-        if (!ventana) return;
+        if (typeof JsBarcode === "undefined") {
+            alert("No se ha cargado el generador de códigos de barras.");
+            return;
+        }
+
+        const codigo = producto.codigo_barras ||
+            ("SH" + String(producto.id).replace(/-/g, "").substring(0, 10)).toUpperCase();
+
+        const ventana = window.open("", "_blank", "width=420,height=650");
+        if (!ventana) {
+            alert("Permite las ventanas emergentes para imprimir.");
+            return;
+        }
+
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+
+        try {
+            JsBarcode(svg, codigo, {
+                format: "CODE128",
+                width: 2,
+                height: 48,
+                displayValue: true,
+                fontSize: 13,
+                margin: 2
+            });
+        } catch (error) {
+            ventana.close();
+            alert("No se pudo generar el código de barras.");
+            return;
+        }
+
+        const codigoSVG = svg.outerHTML;
 
         ventana.document.write(`
             <!DOCTYPE html>
             <html lang="es">
             <head>
                 <meta charset="UTF-8">
-                <title>Etiqueta - ${escapar(producto.nombre)}</title>
+                <title>Etiqueta Skenzi Home</title>
                 <style>
-                    body { font-family: Arial, sans-serif; text-align: center; padding: 14px; }
-                    .etiqueta { border: 1px dashed #333; padding: 12px; max-width: 300px; margin: 0 auto; }
-                    h3 { margin: 4px 0; font-size: 15px; }
-                    p { margin: 4px 0; font-size: 16px; font-weight: bold; }
+                    @page {
+                        size: 80mm auto;
+                        margin: 3mm;
+                    }
+                    *, *::before, *::after {
+                        box-sizing: border-box;
+                    }
+                    body {
+                        width: 74mm;
+                        margin: 0 auto;
+                        padding: 3mm 0;
+                        color: #111;
+                        font-family: Arial, sans-serif;
+                        text-align: center;
+                    }
+                    .marca {
+                        font-size: 17px;
+                        font-weight: bold;
+                        letter-spacing: 2px;
+                    }
+                    .producto {
+                        font-size: 15px;
+                        font-weight: bold;
+                        margin: 10px 0 6px;
+                        overflow-wrap: anywhere;
+                    }
+                    .referencia {
+                        font-size: 11px;
+                        margin-bottom: 8px;
+                    }
+                    .precio {
+                        font-size: 25px;
+                        font-weight: bold;
+                        margin: 8px 0;
+                    }
+                    .barcode {
+                        width: 100%;
+                        height: auto;
+                        max-height: 65px;
+                    }
+                    .pie {
+                        font-size: 10px;
+                        margin-top: 8px;
+                    }
+                    @media screen {
+                        body {
+                            padding: 15px;
+                        }
+                    }
                 </style>
             </head>
             <body>
-                <div class="etiqueta">
-                    <small>SKENZI HOME</small>
-                    <h3>${escapar(producto.nombre)}</h3>
-                    <p>${formatearPrecio(producto.precio_venta)}</p>
-                    <svg id="barcode"></svg>
-                </div>
-                <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"><\/script>
+                <div class="marca">SKENZI HOME</div>
+                <div class="producto">${escapar(producto.nombre)}</div>
+                <div class="referencia">Ref: ${escapar(codigo)}</div>
+                <div class="precio">${formatearPrecio(producto.precio_venta)}</div>
+                ${codigoSVG}
+                <div class="pie">Gracias por tu compra</div>
                 <script>
-                    JsBarcode("#barcode", "${escapar(codigo)}", {
-                        format: "CODE128",
-                        width: 1.6,
-                        height: 45,
-                        displayValue: true,
-                        fontSize: 12
-                    });
-                    window.onload = () => { window.print(); };
+                    window.onload = function() {
+                        setTimeout(function() {
+                            window.print();
+                        }, 500);
+                    };
                 <\/script>
             </body>
             </html>
         `);
+
         ventana.document.close();
     }
 
@@ -1155,22 +1486,80 @@ async function iniciarPanel() {
         notificacionesTienda = leerNotificacionesTiendaLocales();
     }
 
-    async function purgarDatosClientesAntiguos(mostrarAviso = false) {
+    async function limpiarDatosPedidoIndividual(pedidoObj, confirmarPrimero = true) {
+        if (!pedidoObj) return false;
+
+        if (esDatoClienteBorrado(pedidoObj.cliente) && pedidoObj.datos_limpiados) {
+            alert("Los datos personales de este pedido ya fueron borrados.");
+            return false;
+        }
+
+        if (confirmarPrimero) {
+            const ok = confirm(
+                `¿Borrar los datos personales (nombre, teléfono, dirección y nota) del pedido #${pedidoObj.codigo || pedidoObj.id} sin esperar los 3 días?\n\nSe conservará el historial de la venta y el conteo de cliente fiel.`
+            );
+            if (!ok) return false;
+        }
+
+        const indice = pedidos.findIndex(item => String(item.id) === String(pedidoObj.id));
+        if (indice !== -1) {
+            pedidos[indice] = {
+                ...pedidos[indice],
+                cliente: "Cliente (datos borrados)",
+                telefono: "—",
+                direccion: "Eliminada manualmente",
+                barrio: "",
+                nota: "",
+                datos_limpiados: true
+            };
+        }
+
+        if (esUuidValido(pedidoObj.id)) {
+            try {
+                await db
+                    .from("ventas")
+                    .update({
+                        cliente_nombre: "Cliente (datos borrados)",
+                        cliente_telefono: "—",
+                        cliente_direccion: "Eliminada manualmente",
+                        notas: null
+                    })
+                    .eq("id", pedidoObj.id);
+            } catch (err) {
+                console.warn("No se pudo limpiar PII en Supabase para venta:", pedidoObj.id, err);
+            }
+        }
+
+        guardarPedidosLocales();
+        return true;
+    }
+
+    async function purgarDatosClientesAntiguos(mostrarAviso = false, forzarTodos = false) {
         const ahora = Date.now();
         let modificados = 0;
 
         for (let i = 0; i < pedidos.length; i++) {
             const p = pedidos[i];
             const creadoMs = new Date(p.creado_en || 0).getTime();
-            if (!creadoMs || p.datos_limpiados) continue;
+            const cumple3Dias = creadoMs > 0 && (ahora - creadoMs >= MS_72_HORAS);
+            const yaLimpio = Boolean(p.datos_limpiados) && esDatoClienteBorrado(p.cliente);
 
-            if (ahora - creadoMs >= MS_72_HORAS) {
+            if (yaLimpio) continue;
+
+            if (cumple3Dias || forzarTodos) {
                 modificados += 1;
+                const etiquetaEstado = forzarTodos && !cumple3Dias
+                    ? "Eliminada manualmente"
+                    : "Eliminada automáticamente tras 3 días";
+                const etiquetaCliente = forzarTodos && !cumple3Dias
+                    ? "Cliente (datos borrados)"
+                    : "Cliente (datos >3 días borrados)";
+
                 pedidos[i] = {
                     ...p,
-                    cliente: "Cliente (datos >3 días borrados)",
+                    cliente: etiquetaCliente,
                     telefono: "—",
-                    direccion: "Eliminada automáticamente tras 3 días",
+                    direccion: etiquetaEstado,
                     barrio: "",
                     nota: "",
                     datos_limpiados: true
@@ -1181,9 +1570,9 @@ async function iniciarPanel() {
                         await db
                             .from("ventas")
                             .update({
-                                cliente_nombre: "Cliente (datos >3 días borrados)",
+                                cliente_nombre: etiquetaCliente,
                                 cliente_telefono: "—",
-                                cliente_direccion: "Eliminada automáticamente tras 3 días",
+                                cliente_direccion: etiquetaEstado,
                                 notas: null
                             })
                             .eq("id", p.id);
@@ -1199,19 +1588,25 @@ async function iniciarPanel() {
         }
 
         if (mostrarAviso) {
-            alert(
-                modificados > 0
-                    ? `Se borraron los datos personales de ${modificados} pedido(s) con más de 3 días.`
-                    : "No hay pedidos con más de 3 días pendientes de borrado."
-            );
+            if (modificados > 0) {
+                alert(`Se borraron los datos personales de ${modificados} pedido(s).`);
+            } else if (!forzarTodos) {
+                const borrarRestantes = confirm(
+                    "No hay pedidos con más de 3 días pendientes.\n\n¿Deseas borrar ahora mismo los datos personales de los pedidos visibles sin esperar los 3 días?"
+                );
+                if (borrarRestantes) {
+                    await purgarDatosClientesAntiguos(true, true);
+                }
+            } else {
+                alert("No había datos personales pendientes por borrar.");
+            }
         }
     }
 
     function poblarSelectProductosPedido() {
-        const select = document.getElementById("pedido-producto");
-        if (!select) return;
+        if (!selectPedidoProducto) return;
 
-        select.innerHTML = `
+        selectPedidoProducto.innerHTML = `
             <option value="">Seleccionar producto del catálogo</option>
             ${productos.map(p => `
                 <option value="${escapar(p.id)}">
@@ -1289,6 +1684,11 @@ async function iniciarPanel() {
                         <button type="button" class="boton-imprimir-etiqueta btn-ver-recibo" data-id="${escapar(p.id)}">
                             Recibo
                         </button>
+                        ${!p.datos_limpiados ? `
+                            <button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(p.id)}">
+                                Borrar datos
+                            </button>
+                        ` : ""}
                     </div>
                 </article>
             `;
@@ -1305,6 +1705,19 @@ async function iniciarPanel() {
             btn.addEventListener("click", () => {
                 const ped = pedidos.find(x => String(x.id) === String(btn.dataset.id));
                 if (ped) abrirDocumentoPedido(ped, "recibo");
+            });
+        });
+
+        listaPedidosEl.querySelectorAll(".btn-borrar-datos-pedido").forEach(btn => {
+            btn.addEventListener("click", async () => {
+                const ped = pedidos.find(x => String(x.id) === String(btn.dataset.id));
+                if (!ped) return;
+                btn.disabled = true;
+                const limpiado = await limpiarDatosPedidoIndividual(ped, true);
+                btn.disabled = false;
+                if (limpiado) {
+                    mostrarPedidos();
+                }
             });
         });
     }
@@ -1364,23 +1777,34 @@ async function iniciarPanel() {
 
     function abrirVentanaCrearVenta(productoPreseleccionadoId = "") {
         poblarSelectProductosPedido();
+        prepararControlesFormularioPedido();
+        envioEditadoManualmente = false;
         if (panelCrearVenta) panelCrearVenta.hidden = false;
         if (formNuevoPedido) formNuevoPedido.hidden = false;
 
-        if (productoPreseleccionadoId) {
-            const selectProd = document.getElementById("pedido-producto");
-            if (selectProd) {
-                selectProd.value = String(productoPreseleccionadoId);
-                selectProd.dispatchEvent(new Event("change"));
-            }
+        if (productoPreseleccionadoId && selectPedidoProducto) {
+            selectPedidoProducto.value = String(productoPreseleccionadoId);
+            selectPedidoProducto.dispatchEvent(new Event("change"));
         }
-        document.getElementById("pedido-cliente")?.focus();
+        actualizarSumaEnVivo();
+        inputPedidoCliente?.focus();
     }
 
     window.SK_ABRIR_CREAR_VENTA = abrirVentanaCrearVenta;
 
     function cerrarVentanaCrearVenta() {
         if (formNuevoPedido) formNuevoPedido.reset();
+        envioEditadoManualmente = false;
+        if (avisoBarrioEl) avisoBarrioEl.textContent = "";
+        if (listaSugerenciasClienteEl) {
+            listaSugerenciasClienteEl.innerHTML = "";
+            listaSugerenciasClienteEl.hidden = true;
+        }
+        if (listaSugerenciasBarrioEl) {
+            listaSugerenciasBarrioEl.innerHTML = "";
+            listaSugerenciasBarrioEl.hidden = true;
+        }
+        actualizarSumaEnVivo();
         if (panelCrearVenta) panelCrearVenta.hidden = true;
     }
 
@@ -1400,7 +1824,7 @@ async function iniciarPanel() {
     });
 
     btnLimpiarExpirados?.addEventListener("click", async () => {
-        await purgarDatosClientesAntiguos(true);
+        await purgarDatosClientesAntiguos(true, false);
         mostrarPedidos();
     });
 
@@ -1411,14 +1835,14 @@ async function iniciarPanel() {
         evento.preventDefault();
 
         const btnSubmitPedido = document.getElementById("guardar-pedido");
-        const cliente = document.getElementById("pedido-cliente")?.value.trim();
-        const telefono = document.getElementById("pedido-telefono")?.value.trim();
-        const ciudad = document.getElementById("pedido-ciudad")?.value.trim() || "Cali";
-        const barrio = document.getElementById("pedido-barrio")?.value.trim() || "";
-        const direccion = document.getElementById("pedido-direccion")?.value.trim();
-        const productoId = document.getElementById("pedido-producto")?.value;
-        const cantidad = Math.max(1, Math.floor(Number(document.getElementById("pedido-cantidad")?.value) || 1));
-        const domicilio = Math.max(0, Number(document.getElementById("pedido-envio")?.value) || 0);
+        const cliente = inputPedidoCliente?.value.trim();
+        const telefono = inputPedidoTelefono?.value.trim();
+        const ciudad = inputPedidoCiudad?.value.trim() || "Cali";
+        const barrio = inputPedidoBarrio?.value.trim() || "";
+        const direccion = inputPedidoDireccion?.value.trim();
+        const productoId = selectPedidoProducto?.value;
+        const cantidad = Math.max(1, Math.floor(Number(inputPedidoCantidad?.value) || 1));
+        const domicilio = Math.max(0, Number(inputPedidoEnvio?.value) || 0);
         const metodoPagoRaw = document.getElementById("pedido-pago")?.value || "Contraentrega";
         const canalVenta = document.getElementById("pedido-canal")?.value || "WhatsApp";
         const nota = document.getElementById("pedido-nota")?.value.trim() || "";
@@ -1649,20 +2073,22 @@ async function iniciarPanel() {
     filtroPeriodoRanking?.addEventListener("change", actualizarMetricasYRanking);
 
     // ======================================
-    // ARRANQUE INICIAL DEL PANEL
+    // INICIAR PANEL
     // ======================================
 
     try {
+        prepararControlesFormularioPedido();
         await cargarCategorias();
         await cargarProductos();
         await sincronizarPedidosYNotificaciones();
         await purgarDatosClientesAntiguos(false);
         actualizarMetricasYRanking();
+        console.log("Panel administrativo SKENZI HOME iniciado.");
     } catch (error) {
-        console.error("Error inicializando panel:", error);
+        console.error("Error iniciando panel:", error);
         lista.innerHTML = `
             <p class="mensaje-admin">
-                Error al iniciar el panel: ${escapar(error.message)}
+                No se pudo iniciar el panel: ${escapar(error.message)}
             </p>
         `;
     }
@@ -1746,7 +2172,6 @@ async function iniciarPanel() {
             setVal("producto-nombre", prod.nombre || "");
             setVal("producto-descripcion", prod.descripcion || "");
             setVal("producto-categoria", prod.categoria_id || "");
-            setVal("producto-proveedor", prod.proveedor || "");
             setVal("producto-costo", prod.costo_compra ?? 0);
             setVal("producto-precio", prod.precio_venta ?? 0);
             setVal("producto-stock", Number(prod.existencias) || 0);
@@ -1765,9 +2190,7 @@ async function iniciarPanel() {
                     ? `<img src="${escaparSeguro(prod.imagen_url)}" style="max-width:150px;max-height:150px;object-fit:contain">`
                     : "";
             }
-            const adicionales = Array.isArray(prod.imagenes_adicionales)
-                ? prod.imagenes_adicionales
-                : [];
+            const adicionales = Array.isArray(prod.imagenes_adicionales) ? prod.imagenes_adicionales : [];
             if (vistaAdicionales) {
                 vistaAdicionales.innerHTML = adicionales.map(url =>
                     `<img src="${escaparSeguro(url)}" style="max-width:120px;max-height:120px;object-fit:contain">`
