@@ -40,7 +40,6 @@ async function iniciarPanel() {
     const btnToggleNuevoPedido = document.getElementById("btn-toggle-nuevo-pedido");
     const formNuevoPedido = document.getElementById("form-nuevo-pedido");
     const btnCancelarPedido = document.getElementById("cancelar-pedido");
-    const btnImprimirFormularioPedido = document.getElementById("imprimir-formulario-pedido");
     const buscarPedido = document.getElementById("buscar-pedido");
     const filtroEstadoPedido = document.getElementById("filtro-estado-pedido");
     const listaPedidosEl = document.getElementById("lista-pedidos-admin");
@@ -52,8 +51,6 @@ async function iniciarPanel() {
     const btnCerrarDocumento = document.getElementById("cerrar-modal-documento");
     const btnCopiarDocumento = document.getElementById("copiar-documento-pedido");
     const btnImprimirDocumento = document.getElementById("imprimir-documento-pedido");
-    const etiquetaDocumento = document.getElementById("tipo-documento-etiqueta");
-    const tituloDocumento = document.getElementById("titulo-documento-pedido");
     const contenidoDocumento = document.getElementById("contenido-documento-pedido");
 
     let productos = [];
@@ -61,7 +58,6 @@ async function iniciarPanel() {
     let pedidos = [];
     let productoEnEdicion = null;
     let textoDocumentoActual = "";
-    let tituloDocumentoActual = "Documento";
 
     const BUCKET = "productos";
     const STORAGE_PEDIDOS = "skenzi_pedidos_admin";
@@ -174,15 +170,6 @@ async function iniciarPanel() {
         return ETIQUETAS_ESTADO[norm] || "Pendiente";
     }
 
-    function normalizarMetodoPagoDB(metodo) {
-        const val = String(metodo || "").trim().toLowerCase();
-        if (["efetivo", "efectivo"].includes(val)) return "efectivo";
-        if (val.includes("nequi")) return "nequi";
-        if (val.includes("transfer")) return "transferencia";
-        if (val.includes("contra")) return "contra_entrega";
-        return "otro";
-    }
-
     function formatearMetodoPagoLegible(metodo) {
         const val = String(metodo || "").trim().toLowerCase();
         const mapa = {
@@ -195,57 +182,6 @@ async function iniciarPanel() {
             otro: "Otro"
         };
         return mapa[val] || (metodo ? String(metodo) : "Contraentrega");
-    }
-
-    function esUuidValido(valor) {
-        return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(valor || ""));
-    }
-
-    function generarHuellaCliente(cliente, telefono) {
-        const telLimpio = String(telefono || "").replace(/\D+/g, "");
-        const base = telLimpio.length >= 7
-            ? `tel:${telLimpio.slice(-10)}`
-            : `nom:${String(cliente || "")
-                .toLowerCase()
-                .normalize("NFD")
-                .replace(/[\u0300-\u036f]/g, "")
-                .replace(/[^a-z0-9]+/g, " ")
-                .trim()}`;
-
-        if (!base || base === "tel:" || base === "nom:") return "";
-
-        let hash = 0x811c9dc5;
-        for (let i = 0; i < base.length; i++) {
-            hash ^= base.charCodeAt(i);
-            hash = Math.imul(hash, 0x01000193);
-        }
-        return "cf_" + (hash >>> 0).toString(16).padStart(8, "0");
-    }
-
-    function obtenerInfoClienteFiel(pedidoActual) {
-        if (!pedidoActual) return { esFiel: false, totalCompras: 0, etiqueta: "" };
-
-        const huellaActual = pedidoActual.huella_cliente
-            || generarHuellaCliente(pedidoActual.cliente, pedidoActual.telefono);
-
-        if (!huellaActual) return { esFiel: false, totalCompras: 0, etiqueta: "" };
-
-        const comprasValidas = pedidos.filter(p => {
-            if (normalizarEstadoDB(p.estado) === "cancelado") return false;
-            const h = p.huella_cliente || generarHuellaCliente(p.cliente, p.telefono);
-            return h && h === huellaActual;
-        });
-
-        const totalCompras = comprasValidas.length;
-        if (totalCompras >= 2) {
-            return {
-                esFiel: true,
-                totalCompras,
-                etiqueta: `Cliente fiel (${totalCompras} compras)`
-            };
-        }
-
-        return { esFiel: false, totalCompras, etiqueta: "" };
     }
 
     // ======================================
@@ -324,6 +260,46 @@ async function iniciarPanel() {
         } catch (_) {}
     }
 
+    function cargarProductoEnFormulario(prod, sumarStock = false) {
+        if (!prod) return;
+        productoEnEdicion = prod;
+
+        document.getElementById("producto-nombre").value = prod.nombre || "";
+        document.getElementById("producto-descripcion").value = prod.descripcion || "";
+        document.getElementById("producto-categoria").value = prod.categoria_id || "";
+        document.getElementById("producto-proveedor").value = prod.proveedor || "";
+        document.getElementById("producto-costo").value = prod.costo_compra ?? 0;
+        document.getElementById("producto-precio").value = prod.precio_venta ?? 0;
+
+        const stockActual = Number(prod.existencias) || 0;
+        document.getElementById("producto-stock").value = sumarStock
+            ? stockActual + 1
+            : stockActual;
+        document.getElementById("producto-stock-minimo").value = prod.stock_minimo ?? 2;
+        if (inputCodigoBarras) {
+            inputCodigoBarras.value = prod.codigo_barras || "";
+        }
+
+        document.getElementById("producto-activo").checked = !!prod.activo;
+        const prodPublicado = document.getElementById("producto-publicado");
+        if (prodPublicado) prodPublicado.checked = !!prod.activo;
+        if (productoDestacado) productoDestacado.checked = !!prod.es_destacado;
+        if (productoNovedad) productoNovedad.checked = !!prod.es_novedad;
+
+        vistaPrincipal.innerHTML = prod.imagen_url
+            ? `<img src="${escapar(prod.imagen_url)}" style="max-width:150px;max-height:150px;object-fit:contain">`
+            : "";
+
+        const adicionales = Array.isArray(prod.imagenes_adicionales)
+            ? prod.imagenes_adicionales
+            : [];
+        vistaAdicionales.innerHTML = adicionales.map(url =>
+            `<img src="${escapar(url)}" style="max-width:120px;max-height:120px;object-fit:contain">`
+        ).join("");
+
+        botonGuardar.textContent = "ACTUALIZAR PRODUCTO";
+    }
+
     function aplicarCodigoAlFormulario(codigoCrudo) {
         const codigo = String(codigoCrudo || "").trim();
         if (!codigo || !inputCodigoBarras) return;
@@ -342,12 +318,13 @@ async function iniciarPanel() {
             p => String(p.codigo_barras || "").trim() === codigo
         );
 
-        if (existente && !productoEnEdicion) {
+        if (existente) {
+            cargarProductoEnFormulario(existente, true);
             actualizarEstadoLector(
-                `Código ${codigo} ya existe en "${existente.nombre}" (stock: ${Number(existente.existencias) || 0}).`
+                `Encontrado: "${existente.nombre}". Stock actualizado a ${Number(existente.existencias) + 1} (revisa y guarda).`
             );
         } else {
-            actualizarEstadoLector(`Código ${codigo} listo para guardar.`);
+            actualizarEstadoLector(`Código ${codigo} listo. Completa el producto y guarda.`);
             const inputNombre = document.getElementById("producto-nombre");
             if (inputNombre && !inputNombre.value.trim()) {
                 inputNombre.focus();
@@ -389,7 +366,7 @@ async function iniciarPanel() {
     async function iniciarCamaraCodigo() {
         if (!contenedorCamaraCodigo || camaraEncendida) return;
         if (typeof Html5Qrcode === "undefined") {
-            actualizarEstadoLector("No se cargó el lector de cámara. Puedes escribir el código manual.");
+            actualizarEstadoLector("Lector de cámara no disponible. Escribe el código manual.");
             return;
         }
 
@@ -416,7 +393,7 @@ async function iniciarPanel() {
         } catch (err) {
             console.error("Error iniciando cámara:", err);
             contenedorCamaraCodigo.hidden = true;
-            actualizarEstadoLector("Sin acceso a cámara. Puedes usar lector físico o escribir manual.");
+            actualizarEstadoLector("Sin permiso de cámara. Usa lector físico o escritura manual.");
         }
     }
 
@@ -694,44 +671,12 @@ async function iniciarPanel() {
 
                     if (!p) return;
 
-                    productoEnEdicion = p;
                     formulario.reset();
-
-                    document.getElementById("producto-nombre").value = p.nombre || "";
-                    document.getElementById("producto-descripcion").value = p.descripcion || "";
-                    document.getElementById("producto-categoria").value = p.categoria_id || "";
-                    document.getElementById("producto-proveedor").value = p.proveedor || "";
-                    document.getElementById("producto-costo").value = p.costo_compra;
-                    document.getElementById("producto-precio").value = p.precio_venta;
-                    document.getElementById("producto-stock").value = p.existencias;
-                    document.getElementById("producto-stock-minimo").value = p.stock_minimo;
-                    document.getElementById("producto-codigo").value = p.codigo_barras || "";
-
-                    document.getElementById("producto-activo").checked = !!p.activo;
-                    document.getElementById("producto-publicado").checked = !!p.activo;
-                    if (productoDestacado) {
-                        productoDestacado.checked = !!p.es_destacado;
-                    }
-                    if (productoNovedad) {
-                        productoNovedad.checked = !!p.es_novedad;
-                    }
                     imagenPrincipal.value = "";
                     imagenesAdicionales.value = "";
-
-                    vistaPrincipal.innerHTML = p.imagen_url
-                        ? `<img src="${escapar(p.imagen_url)}" style="max-width:150px;max-height:150px;object-fit:contain">`
-                        : "";
-
-                    const adicionales = Array.isArray(p.imagenes_adicionales)
-                        ? p.imagenes_adicionales : [];
-
-                    vistaAdicionales.innerHTML = adicionales.map(url =>
-                        `<img src="${escapar(url)}" style="max-width:120px;max-height:120px;object-fit:contain">`
-                    ).join("");
-
+                    cargarProductoEnFormulario(p, false);
                     actualizarEstadoLector("Listo para lector físico (PC), cámara (celular) o escritura manual.");
                     mensaje.textContent = "";
-                    botonGuardar.textContent = "ACTUALIZAR PRODUCTO";
                     modal.hidden = false;
                 });
             });
@@ -1241,7 +1186,9 @@ async function iniciarPanel() {
     });
 
     btnImprimirDocumento?.addEventListener("click", () => {
-        window.print();
+        if (contenidoDocumento) {
+            window.print();
+        }
     });
 
     // ======================================
