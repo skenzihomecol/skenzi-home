@@ -82,9 +82,14 @@
                         <p>Administra el catálogo de Skenzi Home.</p>
                     </div>
 
-                    <button id="nuevo-producto" type="button">
-                        + Agregar producto
-                    </button>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <button id="btn-consultar-precio" type="button">
+                            🔍 Consultar precio
+                        </button>
+                        <button id="nuevo-producto" type="button">
+                            + Agregar producto
+                        </button>
+                    </div>
                 </div>
 
                 <div class="herramientas-admin">
@@ -491,6 +496,59 @@
 
             </div>
 
+        </section>
+
+        <!-- MODAL: CONSULTAR PRECIO Y STOCK POR CÓDIGO -->
+        <section id="modal-consulta-precio" class="modal-producto" hidden>
+            <div class="formulario-producto">
+                <div class="formulario-encabezado">
+                    <div>
+                        <span>CONSULTA RÁPIDA · SKENZI HOME</span>
+                        <h2>Consultar precio y stock</h2>
+                        <p>Escanea el código o escribe el nombre del producto para ver su información al instante.</p>
+                    </div>
+                    <button type="button" id="cerrar-modal-consulta">×</button>
+                </div>
+
+                <form id="form-consulta-precio" style="margin-bottom: 16px;">
+                    <div class="campo-producto campo-completo">
+                        <label for="input-consulta-codigo">Código de barras o nombre</label>
+                        <div style="display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap;">
+                            <input
+                                type="text"
+                                id="input-consulta-codigo"
+                                autocomplete="off"
+                                placeholder="Escanea código o escribe nombre y presiona Enter..."
+                                style="flex: 1; min-width: 200px;"
+                            >
+                            <button type="submit" id="btn-buscar-consulta">
+                                Buscar
+                            </button>
+                            <button type="button" id="btn-camara-consulta">
+                                📷 Cámara
+                            </button>
+                        </div>
+                        <small id="estado-consulta-codigo" style="display:block; margin-top:6px; opacity:0.85;">
+                            Listo para lector físico (PC), cámara (celular) o escritura manual.
+                        </small>
+
+                        <div id="contenedor-camara-consulta" hidden style="margin-top:10px;">
+                            <div id="lector-camara-consulta" style="width:100%; max-width:340px;"></div>
+                            <button type="button" id="btn-cerrar-camara-consulta" style="margin-top:6px;">
+                                Cerrar cámara
+                            </button>
+                        </div>
+                    </div>
+                </form>
+
+                <div id="resultado-consulta-precio">
+                    <p class="mensaje-admin">Ingresa o escanea un código para consultar el producto.</p>
+                </div>
+
+                <div class="acciones-formulario" style="margin-top: 18px;">
+                    <button type="button" id="cerrar-consulta-inferior">Cerrar</button>
+                </div>
+            </div>
         </section>
 
     </main>
