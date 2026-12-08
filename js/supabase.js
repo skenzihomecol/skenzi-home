@@ -1,4 +1,3 @@
-
 /* ==========================================
    SKENZI HOME — CONEXIÓN SUPABASE
    PROYECTO UNIFICADO
@@ -15,12 +14,13 @@ const SKENZI_SUPABASE_KEY =
 if (!window.supabase) {
     console.error("No se pudo cargar Supabase.");
 } else {
-    window.skenziDB =
-        window.skenziAdminDB ||
-        window.supabase.createClient(
-            SKENZI_SUPABASE_URL,
-            SKENZI_SUPABASE_KEY
-        );
+    const clienteSupabase = window.supabase.createClient(
+        SKENZI_SUPABASE_URL,
+        SKENZI_SUPABASE_KEY
+    );
 
-    console.log("Conexión de la tienda preparada.");
+    window.skenziDB = window.skenziDB || clienteSupabase;
+    window.skenziAdminDB = window.skenziAdminDB || clienteSupabase;
+
+    console.log("Conexión de Supabase preparada.");
 }
