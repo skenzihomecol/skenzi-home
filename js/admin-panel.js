@@ -1684,11 +1684,11 @@ async function iniciarPanel() {
                         <button type="button" class="boton-imprimir-etiqueta btn-ver-recibo" data-id="${escapar(p.id)}">
                             Recibo
                         </button>
-                        ${!p.datos_limpiados ? `
+                       
                             <button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(p.id)}">
                                 Borrar datos
                             </button>
-                        ` : ""}
+                       
                     </div>
                 </article>
             `;
