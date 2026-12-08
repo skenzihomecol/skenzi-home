@@ -6,9 +6,12 @@
 "use strict";
 
 const WHATSAPP_CATALOGO = "573137541978";
+const LIMITE_INICIAL_CATALOGO = 6;
 
 window.SK_PRODUCTOS = [];
 window.SK_CATEGORIAS = [];
+window.SK_MOSTRAR_TODOS = false;
+window.SK_PRODUCTOS_ACTUALES = [];
 
 const formatoPrecio = new Intl.NumberFormat("es-CO", {
     style: "currency",
@@ -61,10 +64,8 @@ async function cargarProductos() {
             throw new Error("No existe conexión con Supabase.");
         }
 
-        // CARGAR CATEGORÍAS
         await cargarCategorias();
 
-        // CONSULTAR PRODUCTOS CON COLUMNAS REALES
         const { data, error } = await db
             .from("productos")
             .select(`
@@ -91,57 +92,36 @@ async function cargarProductos() {
 
         if (error) throw error;
 
-        // CONVERTIR DATOS DE SUPABASE
         window.SK_PRODUCTOS = (data || []).map(producto => {
-
             const categoria = window.SK_CATEGORIAS.find(
                 item => item.id === producto.categoria_id
             );
 
             return {
                 id: producto.id,
-
                 nombre: producto.nombre || "Producto sin nombre",
-
                 descripcion: producto.descripcion || "",
-
-                categoria: categoria
-                    ? categoria.nombre
-                    : "Sin categoría",
-
+                categoria: categoria ? categoria.nombre : "Sin categoría",
                 categoriaId: producto.categoria_id || "",
-
                 costo: Number(producto.costo_compra) || 0,
-
                 precio: Number(producto.precio_venta) || 0,
-
                 existencias: Number(producto.existencias) || 0,
-
                 stockMinimo: Number(producto.stock_minimo) || 0,
-
                 imagen: producto.imagen_url || "",
-
-                imagenesAdicionales:
-                    Array.isArray(producto.imagenes_adicionales)
-                        ? producto.imagenes_adicionales
-                        : [],
-
+                imagenesAdicionales: Array.isArray(producto.imagenes_adicionales)
+                    ? producto.imagenes_adicionales
+                    : [],
                 codigoBarras: producto.codigo_barras || "",
-
                 sku: producto.sku || "",
-
                 proveedor: producto.proveedor || "",
-
                 esNovedad: producto.es_novedad === true,
-
                 esDestacado: producto.es_destacado === true,
-
                 enOferta: producto.en_oferta === true,
-
                 activo: producto.activo === true
             };
         });
 
+        window.SK_MOSTRAR_TODOS = false;
         mostrarCatalogo(window.SK_PRODUCTOS);
         cargarFotografiasBanners();
 
@@ -156,7 +136,6 @@ async function cargarProductos() {
         );
 
     } catch (error) {
-
         console.error(
             "Error cargando catálogo SKENZI HOME:",
             error
@@ -171,105 +150,133 @@ async function cargarProductos() {
     }
 }
 
-// MOSTRAR GALERÍA DE PRODUCTOS
-function mostrarCatalogo(productos) {
+function renderizarTarjetaProducto(producto) {
+    const precio = producto.precio > 0
+        ? formatoPrecio.format(producto.precio)
+        : "Consultar precio";
 
+    const imagen = producto.imagen
+        ? `
+            <img
+                src="${escaparHTML(producto.imagen)}"
+                alt="${escaparHTML(producto.nombre)}"
+                loading="lazy"
+            >
+        `
+        : `
+            <div class="imagen-vacia">
+                🛍️
+            </div>
+        `;
+
+    const enlaceProducto =
+        `producto.html?id=${encodeURIComponent(producto.id)}`;
+
+    const tieneExistencias = producto.existencias > 0;
+    const puedeAgregar = tieneExistencias && producto.precio > 0;
+
+    const textoBoton = !tieneExistencias
+        ? "Agotado"
+        : producto.precio > 0
+            ? "Agregar al carrito"
+            : "Consultar precio";
+
+    return `
+        <article class="tarjeta-producto">
+
+            <a
+                href="${enlaceProducto}"
+                class="enlace-producto"
+            >
+
+                <div class="imagen-producto">
+                    ${imagen}
+                </div>
+
+                <div class="contenido">
+
+                    <h3>
+                        ${escaparHTML(producto.nombre)}
+                    </h3>
+
+                    <p class="precio-producto">
+                        ${precio}
+                    </p>
+
+                    <span class="ver-detalles">
+                        Ver detalles →
+                    </span>
+
+                </div>
+
+            </a>
+
+            <button
+                type="button"
+                onclick="agregarAlCarrito('${escaparHTML(producto.id)}')"
+                ${!puedeAgregar ? "disabled" : ""}
+            >
+                ${textoBoton}
+            </button>
+
+        </article>
+    `;
+}
+
+// MOSTRAR GALERÍA DE PRODUCTOS + BOTÓN "VER TODOS LOS PRODUCTOS"
+function mostrarCatalogo(productos) {
     const galeria = document.getElementById("galeria-productos");
 
     if (!galeria) return;
 
-    if (!productos || productos.length === 0) {
+    window.SK_PRODUCTOS_ACTUALES = Array.isArray(productos) ? productos : [];
 
+    if (!window.SK_PRODUCTOS_ACTUALES.length) {
         galeria.innerHTML = `
             <p class="mensaje-carga">
                 Próximamente tendremos productos disponibles.
             </p>
         `;
-
         return;
     }
 
-    galeria.innerHTML = productos.map(producto => {
+    const totalProductos = window.SK_PRODUCTOS_ACTUALES.length;
+    const hayMasDeLosIniciales = totalProductos > LIMITE_INICIAL_CATALOGO;
+    const listaVisible = (window.SK_MOSTRAR_TODOS || !hayMasDeLosIniciales)
+        ? window.SK_PRODUCTOS_ACTUALES
+        : window.SK_PRODUCTOS_ACTUALES.slice(0, LIMITE_INICIAL_CATALOGO);
 
-        const precio = producto.precio > 0
-            ? formatoPrecio.format(producto.precio)
-            : "Consultar precio";
+    const htmlTarjetas = listaVisible.map(renderizarTarjetaProducto).join("");
 
-        const imagen = producto.imagen
-            ? `
-                <img
-                    src="${escaparHTML(producto.imagen)}"
-                    alt="${escaparHTML(producto.nombre)}"
-                    loading="lazy"
-                >
-            `
-            : `
-                <div class="imagen-vacia">
-                    🛍️
-                </div>
-            `;
-
-        const enlaceProducto =
-            `producto.html?id=${encodeURIComponent(producto.id)}`;
-
-        const tieneExistencias = producto.existencias > 0;
-
-        const puedeAgregar =
-            tieneExistencias && producto.precio > 0;
-
-        const textoBoton = !tieneExistencias
-            ? "Agotado"
-            : producto.precio > 0
-                ? "Agregar al carrito"
-                : "Consultar precio";
-
-        return `
-            <article class="tarjeta-producto">
-
-                <a
-                    href="${enlaceProducto}"
-                    class="enlace-producto"
-                >
-
-                    <div class="imagen-producto">
-                        ${imagen}
-                    </div>
-
-                    <div class="contenido">
-
-                        <h3>
-                            ${escaparHTML(producto.nombre)}
-                        </h3>
-
-                        <p class="precio-producto">
-                            ${precio}
-                        </p>
-
-                        <span class="ver-detalles">
-                            Ver detalles →
-                        </span>
-
-                    </div>
-
-                </a>
-
+    const htmlBotonVerTodos = hayMasDeLosIniciales
+        ? `
+            <div class="ver-todos-contenedor" style="grid-column: 1 / -1; text-align: center; margin-top: 20px;">
                 <button
                     type="button"
-                    onclick="agregarAlCarrito('${escaparHTML(producto.id)}')"
-                    ${!puedeAgregar ? "disabled" : ""}
+                    id="btn-ver-todos-productos"
+                    class="boton-ver-todos"
                 >
-                    ${textoBoton}
+                    ${window.SK_MOSTRAR_TODOS
+                        ? "Mostrar menos productos"
+                        : `Ver todos los productos (${totalProductos})`}
                 </button>
+            </div>
+        `
+        : "";
 
-            </article>
-        `;
+    galeria.innerHTML = htmlTarjetas + htmlBotonVerTodos;
 
-    }).join("");
+    const btnVerTodos = document.getElementById("btn-ver-todos-productos");
+    if (btnVerTodos) {
+        btnVerTodos.addEventListener("click", () => {
+            window.SK_MOSTRAR_TODOS = !window.SK_MOSTRAR_TODOS;
+            mostrarCatalogo(window.SK_PRODUCTOS_ACTUALES);
+        });
+    }
 }
 
 // PROTECCIÓN DE TEXTO HTML
 function escaparHTML(texto) {
-
     return String(texto ?? "").replace(/[&<>"']/g, caracter => ({
         "&": "&amp;",
         "<": "&lt;",
@@ -281,6 +288,7 @@ function escaparHTML(texto) {
 
 // FILTRAR POR CATEGORÍA
 function filtrarProductosPorCategoria(categoriaId) {
+    window.SK_MOSTRAR_TODOS = false;
 
     const productos = categoriaId
         ? window.SK_PRODUCTOS.filter(
@@ -308,7 +316,6 @@ document.addEventListener(
    ========================================== */
 
 function cargarFotografiasBanners() {
-
     const productos = (window.SK_PRODUCTOS || [])
         .filter(p => p.imagen && p.imagen.trim() !== "");
 
@@ -319,16 +326,13 @@ function cargarFotografiasBanners() {
     ];
 
     contenedores.forEach((id, indice) => {
-
         const contenedor = document.getElementById(id);
 
         if (!contenedor) return;
 
         const inicio = indice * 3;
-
         let seleccion = productos.slice(inicio, inicio + 3);
 
-        // Si hay pocos productos, reutilizar fotografías disponibles.
         if (seleccion.length === 0) {
             seleccion = productos.slice(0, 3);
         }
@@ -341,9 +345,7 @@ function cargarFotografiasBanners() {
                 title="${escaparHTML(producto.nombre)}"
             >
         `).join("");
-
     });
-
 }
 
 // HACER DISPONIBLE LA FUNCIÓN
