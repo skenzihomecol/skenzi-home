@@ -33,7 +33,13 @@ async function iniciarPanel() {
     const imagenesAdicionales = document.getElementById("producto-imagenes-adicionales");
     const vistaPrincipal = document.getElementById("vista-imagen-principal");
     const vistaAdicionales = document.getElementById("vista-imagenes-adicionales");
-
+const inputCodigoBarras = document.getElementById("producto-codigo");
+    inputCodigoBarras?.addEventListener("keydown", evento => {
+        if (evento.key === "Enter") {
+            evento.preventDefault();
+            evento.stopPropagation();
+        }
+    });
     const tabs = document.querySelectorAll(".admin-tab");
     const vistas = document.querySelectorAll(".admin-vista");
 
