@@ -90,10 +90,6 @@ async function iniciarPanel() {
         cancelado: "Cancelado"
     };
 
-    // ======================================
-    // VERIFICAR ELEMENTOS Y CONEXIÓN
-    // ======================================
-
     if (!db) {
         if (lista) {
             lista.innerHTML = "<p class=\"mensaje-admin\">No se pudo conectar con Supabase.</p>";
@@ -106,10 +102,6 @@ async function iniciarPanel() {
         console.error("Faltan elementos del panel administrativo.");
         return;
     }
-
-    // ======================================
-    // VERIFICAR SESIÓN
-    // ======================================
 
     const { data: sesionData, error: sesionError } =
         await db.auth.getSession();
@@ -137,10 +129,6 @@ async function iniciarPanel() {
             await db.auth.signOut();
             window.location.href = "login-admin.html";
         });
-
-    // ======================================
-    // UTILIDADES
-    // ======================================
 
     function escapar(texto) {
         return String(texto ?? "").replace(/[&<>"']/g, caracter => ({
@@ -248,12 +236,7 @@ async function iniciarPanel() {
 
         return { esFiel: false, totalCompras, etiqueta: "" };
     }
-
-    // ======================================
-    // NAVEGACIÓN ENTRE VISTAS / PESTAÑAS
-    // ======================================
-
-    async function cambiarVista(idVista) {
+   async function cambiarVista(idVista) {
         tabs.forEach(tab => {
             const activa = tab.dataset.vista === idVista;
             tab.classList.toggle("activa", activa);
@@ -284,10 +267,6 @@ async function iniciarPanel() {
             }
         });
     });
-
-    // ======================================
-    // LECTOR DE CÓDIGOS (PC FÍSICO + CELULAR + MANUAL)
-    // ======================================
 
     const inputCodigoBarras = document.getElementById("producto-codigo");
     const btnCamaraCodigo = document.getElementById("btn-escanear-codigo-camara");
@@ -489,10 +468,6 @@ async function iniciarPanel() {
     botonCerrar?.addEventListener("click", detenerCamaraCodigo);
     botonCancelar?.addEventListener("click", detenerCamaraCodigo);
 
-    // ======================================
-    // CARGAR CATEGORÍAS REALES
-    // ======================================
-
     async function cargarCategorias() {
         const { data, error } = await db
             .from("categorias")
@@ -529,10 +504,6 @@ async function iniciarPanel() {
             `;
         }
     }
-
-    // ======================================
-    // CARGAR INVENTARIO
-    // ======================================
 
     async function cargarProductos() {
         lista.innerHTML = `
@@ -598,10 +569,6 @@ async function iniciarPanel() {
         }
     }
 
-    // ======================================
-    // RESUMEN DEL INVENTARIO
-    // ======================================
-
     function actualizarResumen() {
         const totalEl = document.getElementById("total-productos");
         const pubEl = document.getElementById("productos-publicados");
@@ -611,10 +578,6 @@ async function iniciarPanel() {
         if (pubEl) pubEl.textContent = productos.filter(p => p.activo === true).length;
         if (agoEl) agoEl.textContent = productos.filter(p => Number(p.existencias) <= 0).length;
     }
-
-    // ======================================
-    // MOSTRAR PRODUCTOS
-    // ======================================
 
     function mostrarProductos() {
         const texto = buscar?.value.trim().toLowerCase() || "";
@@ -782,10 +745,6 @@ async function iniciarPanel() {
 
     buscar?.addEventListener("input", mostrarProductos);
     filtro?.addEventListener("change", mostrarProductos);
-
-    // ======================================
-    // SUBIR IMÁGENES Y GUARDAR PRODUCTO
-    // ======================================
 
     async function subirImagenProducto(archivo, prefijo = "prod") {
         if (!archivo) return null;
@@ -988,10 +947,6 @@ async function iniciarPanel() {
         `);
         ventana.document.close();
     }
-
-    // ======================================
-    // PEDIDOS, RÓTULOS, RECIBOS Y LIMPIEZA 48H
-    // ======================================
 
     function leerPedidosLocales() {
         try {
@@ -1325,16 +1280,31 @@ async function iniciarPanel() {
         window.print();
     });
 
-    btnToggleNuevoPedido?.addEventListener("click", () => {
-        if (formNuevoPedido) formNuevoPedido.hidden = !formNuevoPedido.hidden;
-    });
+    const panelCrearVenta = document.getElementById("panel-crear-venta");
+    const btnCerrarPanelCrearVenta = document.getElementById("cerrar-panel-crear-venta");
 
-    btnCancelarPedido?.addEventListener("click", () => {
-        if (formNuevoPedido) {
-            formNuevoPedido.reset();
-            formNuevoPedido.hidden = true;
+    function abrirVentanaCrearVenta() {
+        poblarSelectProductosPedido();
+        if (panelCrearVenta) panelCrearVenta.hidden = false;
+        if (formNuevoPedido) formNuevoPedido.hidden = false;
+        document.getElementById("pedido-cliente")?.focus();
+    }
+
+    function cerrarVentanaCrearVenta() {
+        if (formNuevoPedido) formNuevoPedido.reset();
+        if (panelCrearVenta) panelCrearVenta.hidden = true;
+    }
+
+    btnToggleNuevoPedido?.addEventListener("click", () => {
+        if (panelCrearVenta && !panelCrearVenta.hidden) {
+            cerrarVentanaCrearVenta();
+        } else {
+            abrirVentanaCrearVenta();
         }
     });
+
+    btnCerrarPanelCrearVenta?.addEventListener("click", cerrarVentanaCrearVenta);
+    btnCancelarPedido?.addEventListener("click", cerrarVentanaCrearVenta);
 
     btnImprimirFormularioPedido?.addEventListener("click", () => {
         window.print();
@@ -1351,13 +1321,17 @@ async function iniciarPanel() {
     formNuevoPedido?.addEventListener("submit", async evento => {
         evento.preventDefault();
 
+        const btnSubmitPedido = document.getElementById("guardar-pedido");
         const cliente = document.getElementById("pedido-cliente")?.value.trim();
         const telefono = document.getElementById("pedido-telefono")?.value.trim();
         const ciudad = document.getElementById("pedido-ciudad")?.value.trim() || "Cali";
+        const barrio = document.getElementById("pedido-barrio")?.value.trim() || "";
         const direccion = document.getElementById("pedido-direccion")?.value.trim();
         const productoId = document.getElementById("pedido-producto")?.value;
         const cantidad = Math.max(1, Math.floor(Number(document.getElementById("pedido-cantidad")?.value) || 1));
+        const domicilio = Math.max(0, Number(document.getElementById("pedido-envio")?.value) || 0);
         const metodoPagoRaw = document.getElementById("pedido-pago")?.value || "Contraentrega";
+        const canalVenta = document.getElementById("pedido-canal")?.value || "WhatsApp";
         const nota = document.getElementById("pedido-nota")?.value.trim() || "";
 
         if (!cliente || !telefono || !direccion || !productoId) {
@@ -1365,86 +1339,105 @@ async function iniciarPanel() {
             return;
         }
 
-        const prod = productos.find(p => String(p.id) === String(productoId));
-        const precioUnitario = Number(prod?.precio_venta) || 0;
-        const total = precioUnitario * cantidad;
-        const codigo = `SK-${Date.now().toString().slice(-6)}`;
-
-        const nuevoPedido = {
-            id: codigo,
-            codigo,
-            origen: "admin",
-            estado: "pendiente",
-            creado_en: new Date().toISOString(),
-            datos_limpiados: false,
-            huella_cliente: generarHuellaCliente(cliente, telefono),
-            cliente,
-            telefono,
-            ciudad,
-            direccion,
-            nota,
-            metodo_pago: normalizarMetodoPagoDB(metodoPagoRaw),
-            subtotal: total,
-            domicilio: 0,
-            total,
-            items: [
-                {
-                    producto_id: prod?.id || productoId,
-                    nombre: prod?.nombre || "Producto Skenzi Home",
-                    cantidad,
-                    precio: precioUnitario
-                }
-            ]
-        };
+        if (btnSubmitPedido) btnSubmitPedido.disabled = true;
 
         try {
-            const ventaPayload = {
-                numero_venta: codigo,
-                fecha: nuevoPedido.creado_en,
-                canal: "admin",
-                cliente_nombre: cliente,
-                cliente_telefono: telefono,
-                cliente_direccion: `${direccion} (${ciudad})`,
-                notas: nota || null,
+            const prod = productos.find(p => String(p.id) === String(productoId));
+            const precioUnitario = Number(prod?.precio_venta) || 0;
+            const subtotal = precioUnitario * cantidad;
+            const total = subtotal + domicilio;
+            const codigo = `SK-${Date.now().toString().slice(-6)}`;
+            const direccionCompleta = barrio ? `${direccion}, B/ ${barrio}` : direccion;
+
+            const nuevoPedido = {
+                id: codigo,
+                codigo,
+                origen: canalVenta === "Tienda web" ? "pagina" : "externo",
+                canal: canalVenta,
+                estado: "pendiente",
+                creado_en: new Date().toISOString(),
+                datos_limpiados: false,
+                huella_cliente: generarHuellaCliente(cliente, telefono),
+                cliente,
+                telefono,
+                ciudad,
+                barrio,
+                direccion: direccionCompleta,
+                nota,
                 metodo_pago: normalizarMetodoPagoDB(metodoPagoRaw),
-                estado_pedido: "pendiente",
-                subtotal: total,
-                costo_envio: 0,
-                total
+                subtotal,
+                domicilio,
+                total,
+                items: [
+                    {
+                        producto_id: prod?.id || productoId,
+                        nombre: prod?.nombre || "Producto Skenzi Home",
+                        cantidad,
+                        precio: precioUnitario
+                    }
+                ]
             };
 
-            const { data: ventaInsertada, error: ventaErr } = await db
-                .from("ventas")
-                .insert([ventaPayload])
-                .select("id")
-                .single();
+            try {
+                const ventaPayload = {
+                    numero_venta: codigo,
+                    fecha: nuevoPedido.creado_en,
+                    canal: canalVenta.toLowerCase(),
+                    cliente_nombre: cliente,
+                    cliente_telefono: telefono,
+                    cliente_direccion: `${direccionCompleta} (${ciudad})`,
+                    notas: nota || null,
+                    metodo_pago: normalizarMetodoPagoDB(metodoPagoRaw),
+                    estado_pedido: "pendiente",
+                    subtotal,
+                    costo_envio: domicilio,
+                    total
+                };
 
-            if (!ventaErr && ventaInsertada?.id && esUuidValido(prod?.id)) {
-                await db.from("detalles_venta").insert([{
-                    venta_id: ventaInsertada.id,
-                    producto_id: prod.id,
-                    nombre_producto: prod.nombre,
-                    cantidad,
-                    precio_unitario: precioUnitario
-                }]);
-                nuevoPedido.id = String(ventaInsertada.id);
+                const { data: ventaInsertada, error: ventaErr } = await db
+                    .from("ventas")
+                    .insert([ventaPayload])
+                    .select("id")
+                    .single();
+
+                if (!ventaErr && ventaInsertada?.id && esUuidValido(prod?.id)) {
+                    await db.from("detalles_venta").insert([{
+                        venta_id: ventaInsertada.id,
+                        producto_id: prod.id,
+                        nombre_producto: prod.nombre,
+                        cantidad,
+                        precio_unitario: precioUnitario
+                    }]);
+                    nuevoPedido.id = String(ventaInsertada.id);
+
+                    const stockActual = Number(prod.existencias);
+                    if (!Number.isNaN(stockActual)) {
+                        const nuevoStock = Math.max(0, stockActual - cantidad);
+                        await db
+                            .from("productos")
+                            .update({ existencias: nuevoStock })
+                            .eq("id", prod.id);
+                        await cargarProductos();
+                    }
+                }
+            } catch (err) {
+                console.warn("Guardado local de respaldo por error en BD:", err);
             }
-        } catch (err) {
-            console.warn("Guardado local de respaldo por error en BD:", err);
+
+            pedidos.unshift(nuevoPedido);
+            guardarPedidosLocales();
+            cerrarVentanaCrearVenta();
+            mostrarPedidos();
+            actualizarMetricasYRanking();
+
+            const generarRotulo = confirm(
+                `Venta #${codigo} registrada para ${cliente}.\n\n¿Deseas abrir el RÓTULO ahora? (Aceptar = Rótulo / Cancelar = Recibo)`
+            );
+            abrirDocumentoPedido(nuevoPedido, generarRotulo ? "rotulo" : "recibo");
+        } finally {
+            if (btnSubmitPedido) btnSubmitPedido.disabled = false;
         }
-
-        pedidos.unshift(nuevoPedido);
-        guardarPedidosLocales();
-        formNuevoPedido.reset();
-        formNuevoPedido.hidden = true;
-        mostrarPedidos();
-        actualizarMetricasYRanking();
-        alert(`Pedido #${codigo} registrado.`);
     });
-
-    // ======================================
-    // VENTAS Y RENDIMIENTO
-    // ======================================
 
     function actualizarMetricasYRanking() {
         const ventasSemanaEl = document.getElementById("ventas-semana");
@@ -1561,10 +1554,6 @@ async function iniciarPanel() {
     }
 
     filtroPeriodoRanking?.addEventListener("change", actualizarMetricasYRanking);
-
-    // ======================================
-    // ARRANQUE INICIAL DEL PANEL
-    // ======================================
 
     try {
         await cargarCategorias();
