@@ -137,7 +137,7 @@
                     <span>LOGÍSTICA Y DESPACHO</span>
                     <h2>Pedidos, Rótulos y Recibos</h2>
                     <p>
-                        Los datos personales de clientes se eliminan automáticamente después de <strong>2 días (48 horas)</strong> para cuidar el almacenamiento, conservando el historial de ventas.
+                        Registra ventas por fuera de la tienda para generar rótulo y recibo al instante. Los datos personales se eliminan automáticamente después de <strong>2 días (48 horas)</strong> conservando el historial de ventas.
                     </p>
                 </div>
 
@@ -145,60 +145,88 @@
                     <button type="button" id="btn-limpiar-expirados">
                         Limpiar datos &gt; 48h ahora
                     </button>
-                    <button type="button" id="btn-toggle-nuevo-pedido">
-                        + Registrar pedido
+                    <button type="button" id="btn-toggle-nuevo-pedido" class="boton-primario">
+                        + Crear venta
                     </button>
                 </div>
             </div>
 
-            <!-- REGISTRO RÁPIDO DE PEDIDO -->
-            <form id="form-nuevo-pedido" class="panel-caja" hidden>
-                <h3>Nuevo pedido de cliente</h3>
-                <div class="campos-producto">
-                    <div class="campo-producto">
-                        <label for="pedido-cliente">Nombre del cliente *</label>
-                        <input type="text" id="pedido-cliente" required>
+            <!-- VENTANA / FORMULARIO: CREAR VENTA POR FUERA DE LA TIENDA -->
+            <section id="panel-crear-venta" class="panel-caja" hidden>
+                <div class="formulario-encabezado">
+                    <div>
+                        <span>VENTA EXTERNA · RÓTULO Y RECIBO</span>
+                        <h3>Crear venta / pedido</h3>
+                        <p>Completa los datos del cliente y del producto para registrar el pedido y emitir su rótulo o recibo.</p>
                     </div>
-                    <div class="campo-producto">
-                        <label for="pedido-telefono">Teléfono / WhatsApp *</label>
-                        <input type="tel" id="pedido-telefono" required>
-                    </div>
-                    <div class="campo-producto">
-                        <label for="pedido-ciudad">Ciudad / Municipio *</label>
-                        <input type="text" id="pedido-ciudad" value="Cali" required>
-                    </div>
-                    <div class="campo-producto">
-                        <label for="pedido-direccion">Dirección y barrio *</label>
-                        <input type="text" id="pedido-direccion" required>
-                    </div>
-                    <div class="campo-producto">
-                        <label for="pedido-producto">Producto vendido *</label>
-                        <select id="pedido-producto" required>
-                            <option value="">Seleccionar producto del catálogo</option>
-                        </select>
-                    </div>
-                    <div class="campo-producto">
-                        <label for="pedido-cantidad">Cantidad *</label>
-                        <input type="number" id="pedido-cantidad" min="1" value="1" required>
-                    </div>
-                    <div class="campo-producto">
-                        <label for="pedido-pago">Método de pago</label>
-                        <select id="pedido-pago">
-                            <option value="Contraentrega">Contraentrega</option>
-                            <option value="Transferencia / Nequi / Daviplata">Transferencia / Nequi / Daviplata</option>
-                            <option value="Efectivo">Efectivo</option>
-                        </select>
-                    </div>
-                    <div class="campo-producto">
-                        <label for="pedido-nota">Nota para el rótulo / entrega</label>
-                        <input type="text" id="pedido-nota" placeholder="Ej. Portería, llamar al llegar">
-                    </div>
+                    <button type="button" id="cerrar-panel-crear-venta" aria-label="Cerrar">×</button>
                 </div>
-                <div class="acciones-formulario">
-                    <button type="button" id="cancelar-pedido">Cancelar</button>
-                    <button type="submit" id="guardar-pedido">Guardar pedido</button>
-                </div>
-            </form>
+
+                <form id="form-nuevo-pedido">
+                    <div class="campos-producto">
+                        <div class="campo-producto">
+                            <label for="pedido-cliente">Nombre del cliente *</label>
+                            <input type="text" id="pedido-cliente" required>
+                        </div>
+                        <div class="campo-producto">
+                            <label for="pedido-telefono">Teléfono / WhatsApp *</label>
+                            <input type="tel" id="pedido-telefono" required>
+                        </div>
+                        <div class="campo-producto">
+                            <label for="pedido-ciudad">Ciudad / Municipio *</label>
+                            <input type="text" id="pedido-ciudad" value="Cali" required>
+                        </div>
+                        <div class="campo-producto">
+                            <label for="pedido-barrio">Barrio</label>
+                            <input type="text" id="pedido-barrio" placeholder="Ej. San Fernando">
+                        </div>
+                        <div class="campo-producto">
+                            <label for="pedido-direccion">Dirección *</label>
+                            <input type="text" id="pedido-direccion" required>
+                        </div>
+                        <div class="campo-producto">
+                            <label for="pedido-producto">Producto vendido *</label>
+                            <select id="pedido-producto" required>
+                                <option value="">Seleccionar producto del catálogo</option>
+                            </select>
+                        </div>
+                        <div class="campo-producto">
+                            <label for="pedido-cantidad">Cantidad *</label>
+                            <input type="number" id="pedido-cantidad" min="1" value="1" required>
+                        </div>
+                        <div class="campo-producto">
+                            <label for="pedido-envio">Costo de envío / domicilio</label>
+                            <input type="number" id="pedido-envio" min="0" value="0" step="100">
+                        </div>
+                        <div class="campo-producto">
+                            <label for="pedido-pago">Método de pago</label>
+                            <select id="pedido-pago">
+                                <option value="Contraentrega">Contraentrega</option>
+                                <option value="Transferencia / Nequi / Daviplata">Transferencia / Nequi / Daviplata</option>
+                                <option value="Efectivo">Efectivo</option>
+                            </select>
+                        </div>
+                        <div class="campo-producto">
+                            <label for="pedido-canal">Canal de venta</label>
+                            <select id="pedido-canal">
+                                <option value="WhatsApp">WhatsApp</option>
+                                <option value="Instagram / Facebook">Instagram / Facebook</option>
+                                <option value="Presencial / Mostrador">Presencial / Mostrador</option>
+                                <option value="Tienda web">Tienda web</option>
+                            </select>
+                        </div>
+                        <div class="campo-producto campo-completo">
+                            <label for="pedido-nota">Observación / nota para el rótulo o recibo</label>
+                            <input type="text" id="pedido-nota" placeholder="Ej. Portería, llamar al llegar, garantía/cambio">
+                        </div>
+                    </div>
+
+                    <div class="acciones-formulario">
+                        <button type="button" id="cancelar-pedido">Cancelar</button>
+                        <button type="submit" id="guardar-pedido">Guardar y crear pedido</button>
+                    </div>
+                </form>
+            </section>
 
             <!-- FILTROS DE PEDIDOS -->
             <div class="herramientas-admin">
@@ -215,6 +243,8 @@
                     <option value="Entregado">Entregado</option>
                 </select>
             </div>
+
+            <div id="lista-notificaciones-tienda"></div>
 
             <div id="lista-pedidos-admin">
                 <p class="mensaje-admin">Cargando pedidos...</p>
