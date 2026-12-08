@@ -1,4 +1,4 @@
-/* ==========================================
+ /* ==========================================
    SKENZI HOME — PANEL ADMINISTRATIVO
    INVENTARIO + 3 FOTOGRAFÍAS + ETIQUETAS
    PEDIDOS / RÓTULOS / RECIBOS + VENTAS
@@ -321,7 +321,16 @@ async function iniciarPanel() {
         const val = String(texto || "").trim().toLowerCase();
         return val.includes("borrados")
             || val.includes("eliminados")
-            || val.includes("eliminada automáticamente");
+            || val.includes("eliminada automáticamente")
+            || val.includes("eliminada manualmente")
+            || val.includes("datos borrados");
+    }
+
+    function sanitizarTextoDocumento(valor, respaldo = "—") {
+        const txt = String(valor ?? "").trim();
+        if (!txt) return respaldo;
+        if (esDatoClienteBorrado(txt)) return respaldo;
+        return txt;
     }
 
     // ======================================
@@ -1332,7 +1341,7 @@ async function iniciarPanel() {
     }
 
     // ======================================
-    // PEDIDOS, RÓTULOS, RECIBOS Y LIMPIEZA 3 DÍAS
+    // PEDIDOS, RÓTULOS, RECIBOS Y LIMPIEZA
     // ======================================
 
     function leerPedidosLocales() {
@@ -1419,10 +1428,14 @@ async function iniciarPanel() {
                     : String(v.codigo || v.id || "").slice(0, 8);
 
                 const fechaCreacion = v.fecha || v.creado_en || v.created_at || new Date().toISOString();
-                const clienteNombre = v.cliente_nombre || v.cliente || v.nombre_cliente || "Cliente tienda";
+                const clienteRaw = v.cliente_nombre || v.cliente || v.nombre_cliente || "";
+                const clienteNombre = esDatoClienteBorrado(clienteRaw)
+                    ? `Cliente #${codigo}`
+                    : (clienteRaw || `Cliente #${codigo}`);
                 const clienteTel = v.cliente_telefono || v.telefono || v.celular || "—";
-                const clienteDir = v.cliente_direccion || v.direccion || "—";
-                const yaBorrado = esDatoClienteBorrado(clienteNombre) || esDatoClienteBorrado(clienteDir);
+                const dirRaw = v.cliente_direccion || v.direccion || "—";
+                const clienteDir = esDatoClienteBorrado(dirRaw) ? "—" : dirRaw;
+                const yaBorrado = esDatoClienteBorrado(clienteRaw) || esDatoClienteBorrado(dirRaw);
 
                 return {
                     id: String(v.id || codigo),
@@ -1434,7 +1447,7 @@ async function iniciarPanel() {
                     cliente: clienteNombre,
                     telefono: clienteTel,
                     ciudad: v.ciudad || "Cali",
-                    barrio: v.barrio || "",
+                    barrio: yaBorrado ? "" : (v.barrio || ""),
                     direccion: clienteDir,
                     nota: yaBorrado ? "" : (v.notas || v.observaciones || v.nota || ""),
                     metodo_pago: v.metodo_pago || "contra_entrega",
@@ -1465,12 +1478,18 @@ async function iniciarPanel() {
                 const key = String(r.id || r.codigo);
                 const localExistente = mapa.get(key);
                 const limpiado = Boolean(localExistente?.datos_limpiados || r.datos_limpiados);
+                const nombreLimpio = esDatoClienteBorrado(r.cliente)
+                    ? `Cliente #${r.codigo || r.id}`
+                    : r.cliente;
+                const dirLimpia = esDatoClienteBorrado(r.direccion) ? "—" : r.direccion;
+
                 mapa.set(key, {
                     ...(localExistente || {}),
                     ...r,
-                    cliente: limpiado && esDatoClienteBorrado(localExistente?.cliente) ? localExistente.cliente : r.cliente,
+                    cliente: nombreLimpio,
                     telefono: limpiado ? "—" : r.telefono,
-                    direccion: limpiado && esDatoClienteBorrado(localExistente?.direccion) ? localExistente.direccion : r.direccion,
+                    direccion: limpiado ? "—" : dirLimpia,
+                    barrio: limpiado ? "" : r.barrio,
                     nota: limpiado ? "" : r.nota,
                     datos_limpiados: limpiado
                 });
@@ -1480,7 +1499,11 @@ async function iniciarPanel() {
             );
             guardarPedidosLocales();
         } else {
-            pedidos = locales;
+            pedidos = locales.map(p => ({
+                ...p,
+                cliente: esDatoClienteBorrado(p.cliente) ? `Cliente #${p.codigo || p.id}` : p.cliente,
+                direccion: esDatoClienteBorrado(p.direccion) ? "—" : p.direccion
+            }));
         }
 
         notificacionesTienda = leerNotificacionesTiendaLocales();
@@ -1489,25 +1512,22 @@ async function iniciarPanel() {
     async function limpiarDatosPedidoIndividual(pedidoObj, confirmarPrimero = true) {
         if (!pedidoObj) return false;
 
-        if (esDatoClienteBorrado(pedidoObj.cliente) && pedidoObj.datos_limpiados) {
-            alert("Los datos personales de este pedido ya fueron borrados.");
-            return false;
-        }
-
         if (confirmarPrimero) {
             const ok = confirm(
-                `¿Borrar los datos personales (nombre, teléfono, dirección y nota) del pedido #${pedidoObj.codigo || pedidoObj.id} sin esperar los 3 días?\n\nSe conservará el historial de la venta y el conteo de cliente fiel.`
+                `¿Borrar los datos personales (nombre, teléfono, dirección y nota) del pedido #${pedidoObj.codigo || pedidoObj.id}?\n\nSe conservará el historial de la venta y el conteo de cliente fiel.`
             );
             if (!ok) return false;
         }
+
+        const nombreRespaldo = `Cliente #${pedidoObj.codigo || pedidoObj.id}`;
 
         const indice = pedidos.findIndex(item => String(item.id) === String(pedidoObj.id));
         if (indice !== -1) {
             pedidos[indice] = {
                 ...pedidos[indice],
-                cliente: "Cliente (datos borrados)",
+                cliente: nombreRespaldo,
                 telefono: "—",
-                direccion: "Eliminada manualmente",
+                direccion: "—",
                 barrio: "",
                 nota: "",
                 datos_limpiados: true
@@ -1516,21 +1536,23 @@ async function iniciarPanel() {
 
         if (esUuidValido(pedidoObj.id)) {
             try {
-                await db
+                const { error } = await db
                     .from("ventas")
                     .update({
-                        cliente_nombre: "Cliente (datos borrados)",
+                        cliente_nombre: nombreRespaldo,
                         cliente_telefono: "—",
-                        cliente_direccion: "Eliminada manualmente",
+                        cliente_direccion: "—",
                         notas: null
                     })
                     .eq("id", pedidoObj.id);
+                if (error) throw error;
             } catch (err) {
-                console.warn("No se pudo limpiar PII en Supabase para venta:", pedidoObj.id, err);
+                console.warn("No se pudo actualizar venta en Supabase:", pedidoObj.id, err);
             }
         }
 
         guardarPedidosLocales();
+        alert(`Datos personales del pedido #${pedidoObj.codigo || pedidoObj.id} borrados.`);
         return true;
     }
 
@@ -1542,24 +1564,19 @@ async function iniciarPanel() {
             const p = pedidos[i];
             const creadoMs = new Date(p.creado_en || 0).getTime();
             const cumple3Dias = creadoMs > 0 && (ahora - creadoMs >= MS_72_HORAS);
-            const yaLimpio = Boolean(p.datos_limpiados) && esDatoClienteBorrado(p.cliente);
-
-            if (yaLimpio) continue;
 
             if (cumple3Dias || forzarTodos) {
-                modificados += 1;
-                const etiquetaEstado = forzarTodos && !cumple3Dias
-                    ? "Eliminada manualmente"
-                    : "Eliminada automáticamente tras 3 días";
-                const etiquetaCliente = forzarTodos && !cumple3Dias
-                    ? "Cliente (datos borrados)"
-                    : "Cliente (datos >3 días borrados)";
+                const nombreLimpio = esDatoClienteBorrado(p.cliente)
+                    ? `Cliente #${p.codigo || p.id}`
+                    : p.cliente;
+                const dirLimpia = esDatoClienteBorrado(p.direccion) ? "—" : p.direccion;
 
+                modificados += 1;
                 pedidos[i] = {
                     ...p,
-                    cliente: etiquetaCliente,
+                    cliente: nombreLimpio,
                     telefono: "—",
-                    direccion: etiquetaEstado,
+                    direccion: dirLimpia,
                     barrio: "",
                     nota: "",
                     datos_limpiados: true
@@ -1570,14 +1587,14 @@ async function iniciarPanel() {
                         await db
                             .from("ventas")
                             .update({
-                                cliente_nombre: etiquetaCliente,
+                                cliente_nombre: nombreLimpio,
                                 cliente_telefono: "—",
-                                cliente_direccion: etiquetaEstado,
+                                cliente_direccion: dirLimpia,
                                 notas: null
                             })
                             .eq("id", p.id);
                     } catch (err) {
-                        console.warn("No se pudo limpiar PII en Supabase para venta:", p.id, err);
+                        console.warn("No se pudo limpiar datos en Supabase:", p.id, err);
                     }
                 }
             }
@@ -1588,18 +1605,11 @@ async function iniciarPanel() {
         }
 
         if (mostrarAviso) {
-            if (modificados > 0) {
-                alert(`Se borraron los datos personales de ${modificados} pedido(s).`);
-            } else if (!forzarTodos) {
-                const borrarRestantes = confirm(
-                    "No hay pedidos con más de 3 días pendientes.\n\n¿Deseas borrar ahora mismo los datos personales de los pedidos visibles sin esperar los 3 días?"
-                );
-                if (borrarRestantes) {
-                    await purgarDatosClientesAntiguos(true, true);
-                }
-            } else {
-                alert("No había datos personales pendientes por borrar.");
-            }
+            alert(
+                modificados > 0
+                    ? `Se limpiaron los datos personales de ${modificados} pedido(s).`
+                    : "No hay datos pendientes por limpiar."
+            );
         }
     }
 
@@ -1658,18 +1668,21 @@ async function iniciarPanel() {
 
         listaPedidosEl.innerHTML = filtrados.map(p => {
             const infoFiel = obtenerInfoClienteFiel(p);
+            const clienteMostrar = esDatoClienteBorrado(p.cliente)
+                ? `Cliente #${p.codigo || p.id}`
+                : p.cliente;
             const resumenItems = Array.isArray(p.items) && p.items.length
                 ? p.items.map(it => `${escapar(it.nombre)} (x${Number(it.cantidad) || 1})`).join(", ")
                 : "Producto Skenzi Home";
 
             return `
-                <article class="producto-admin-card">
-                    <div class="producto-admin-info">
+                <article class="producto-admin-card" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+                    <div class="producto-admin-info" style="flex:1 1 320px;min-width:0;">
                         <div>
-                            <h3>Pedido #${escapar(p.codigo || p.id)} · ${escapar(p.cliente)}</h3>
+                            <h3>Pedido #${escapar(p.codigo || p.id)} · ${escapar(clienteMostrar)}</h3>
                             <p>${resumenItems}</p>
                             <strong>${formatearPrecio(p.total)}</strong>
-                            <p>Tel: ${escapar(p.telefono)} · Ciudad: ${escapar(p.ciudad || "Cali")}</p>
+                            <p>Tel: ${escapar(p.telefono || "—")} · Ciudad: ${escapar(p.ciudad || "Cali")}</p>
                             <small>
                                 Estado: <strong>${escapar(formatearEstadoUI(p.estado))}</strong>
                                 · Pago: ${escapar(formatearMetodoPagoLegible(p.metodo_pago))}
@@ -1677,18 +1690,16 @@ async function iniciarPanel() {
                             </small>
                         </div>
                     </div>
-                    <div class="acciones-producto-admin">
+                    <div class="acciones-producto-admin" style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
                         <button type="button" class="boton-editar-producto btn-ver-rotulo" data-id="${escapar(p.id)}">
                             Rótulo
                         </button>
                         <button type="button" class="boton-imprimir-etiqueta btn-ver-recibo" data-id="${escapar(p.id)}">
                             Recibo
                         </button>
-                       
-                            <button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(p.id)}">
-                                Borrar datos
-                            </button>
-                       
+                        <button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(p.id)}">
+                            Borrar datos
+                        </button>
                     </div>
                 </article>
             `;
@@ -1709,8 +1720,11 @@ async function iniciarPanel() {
         });
 
         listaPedidosEl.querySelectorAll(".btn-borrar-datos-pedido").forEach(btn => {
-            btn.addEventListener("click", async () => {
-                const ped = pedidos.find(x => String(x.id) === String(btn.dataset.id));
+            btn.addEventListener("click", async e => {
+                e.preventDefault();
+                e.stopPropagation();
+                const idBuscado = String(btn.dataset.id || "");
+                const ped = pedidos.find(x => String(x.id) === idBuscado || String(x.codigo) === idBuscado);
                 if (!ped) return;
                 btn.disabled = true;
                 const limpiado = await limpiarDatosPedidoIndividual(ped, true);
@@ -1730,30 +1744,58 @@ async function iniciarPanel() {
         if (tituloDocumento) tituloDocumento.textContent = `Pedido #${ped.codigo || ped.id}`;
         tituloDocumentoActual = tituloDocumento?.textContent || "Documento";
 
-        const itemsTexto = Array.isArray(ped.items) && ped.items.length
-            ? ped.items.map(it => `- ${it.nombre} x${it.cantidad || 1}: ${formatearPrecio((it.cantidad || 1) * (it.precio || 0))}`).join("\n")
-            : `- Producto Skenzi Home: ${formatearPrecio(ped.total)}`;
+        const destinatario = sanitizarTextoDocumento(ped.cliente, `Cliente #${ped.codigo || ped.id}`);
+        const telefono = sanitizarTextoDocumento(ped.telefono, "—");
+        const ciudad = sanitizarTextoDocumento(ped.ciudad, "Cali");
+        const barrio = sanitizarTextoDocumento(ped.barrio, "");
+        const direccionBase = sanitizarTextoDocumento(ped.direccion, "—");
+        const direccion = barrio && !direccionBase.toLowerCase().includes(barrio.toLowerCase())
+            ? `${direccionBase} — Barrio: ${barrio}`
+            : direccionBase;
+        const nota = sanitizarTextoDocumento(ped.nota, "");
+
+        const items = Array.isArray(ped.items) && ped.items.length
+            ? ped.items
+            : [{ nombre: "Producto Skenzi Home", cantidad: 1, precio: Number(ped.total) || 0 }];
+
+        const itemsTexto = items.map(it => {
+            const cant = Number(it.cantidad) || 1;
+            const unit = Number(it.precio) || 0;
+            const sub = cant * unit;
+            return `- ${it.nombre} (x${cant}) — Unit: ${formatearPrecio(unit)} | Subtotal: ${formatearPrecio(sub)}`;
+        }).join("\n");
+
+        const subtotalCalc = items.reduce(
+            (acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio) || 0)),
+            0
+        );
+        const subtotal = Number(ped.subtotal) > 0 ? Number(ped.subtotal) : subtotalCalc;
+        const domicilio = Number(ped.domicilio) || 0;
+        const total = Number(ped.total) > 0 ? Number(ped.total) : (subtotal + domicilio);
 
         textoDocumentoActual = esRotulo
             ? [
-                "SKENZI HOME — RÓTULO DE DESPACHO",
+                "SKENZI HOME — RÓTULO DE ENVÍO",
                 `Pedido: #${ped.codigo || ped.id}`,
-                `Destinatario: ${ped.cliente}`,
-                `Teléfono: ${ped.telefono}`,
-                `Ciudad: ${ped.ciudad || "Cali"}`,
-                `Dirección: ${ped.direccion || "—"}`,
-                ped.nota ? `Nota: ${ped.nota}` : ""
+                `Destinatario: ${destinatario}`,
+                `Teléfono: ${telefono}`,
+                `Ciudad: ${ciudad}`,
+                `Dirección: ${direccion}`,
+                nota ? `Observación: ${nota}` : ""
             ].filter(Boolean).join("\n")
             : [
-                "SKENZI HOME — RECIBO",
+                "SKENZI HOME — RECIBO DE VENTA",
                 `Pedido: #${ped.codigo || ped.id}`,
-                `Cliente: ${ped.cliente}`,
-                `Pago: ${formatearMetodoPagoLegible(ped.metodo_pago)}`,
+                `Cliente: ${destinatario}`,
+                `Método de pago: ${formatearMetodoPagoLegible(ped.metodo_pago)}`,
+                "Productos:",
                 itemsTexto,
-                `Total: ${formatearPrecio(ped.total)}`
+                `Subtotal: ${formatearPrecio(subtotal)}`,
+                `Domicilio: ${formatearPrecio(domicilio)}`,
+                `Total: ${formatearPrecio(total)}`
             ].filter(Boolean).join("\n");
 
-        contenidoDocumento.innerHTML = `<pre style="white-space:pre-wrap;font-family:inherit;margin:0;">${escapar(textoDocumentoActual)}</pre>`;
+        contenidoDocumento.innerHTML = `<pre style="white-space:pre-wrap;font-family:inherit;margin:0;line-height:1.5;">${escapar(textoDocumentoActual)}</pre>`;
         modalDocumento.hidden = false;
     }
 
