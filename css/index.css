@@ -784,3 +784,37 @@ button {
     z-index: 2;
     max-width: 650px;
 }
+/* BOTÓN VER TODOS LOS PRODUCTOS */
+.ver-todos-contenedor,
+.ver-todos-hogar-contenedor {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: center;
+    margin-top: 26px;
+}
+
+.boton-ver-todos {
+    appearance: none;
+    background: var(--blanco);
+    color: var(--verde);
+    border: 2px solid var(--verde);
+    border-radius: 999px;
+    padding: 13px 30px;
+    font-family: 'Montserrat', Arial, sans-serif;
+    font-size: 0.92rem;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    box-shadow: 0 6px 18px rgba(48, 61, 35, 0.08);
+    transition: background-color 0.22s ease, color 0.22s ease, transform 0.22s ease, box-shadow 0.22s ease;
+}
+
+.boton-ver-todos:hover {
+    background: var(--verde);
+    color: var(--blanco);
+    transform: translateY(-2px);
+    box-shadow: 0 10px 22px rgba(48, 61, 35, 0.16);
+}
+
+.boton-ver-todos:active {
+    transform: translateY(0);
+}
