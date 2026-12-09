@@ -1703,9 +1703,10 @@ const inputCodigoBarras = document.getElementById("producto-codigo");
                         <button type="button" class="boton-imprimir-etiqueta btn-ver-recibo" data-id="${escapar(p.id)}">
                             Recibo
                         </button>
-                        <button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(p.id)}">
-                            Borrar datos
-                        </button>
+                       ${p.datos_limpiados
+    ? `<button type="button" class="boton-secundario" disabled>Datos borrados</button>`
+    : `<button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(p.id)}">Borrar datos</button>`
+}
                     </div>
                 </article>
             `;
@@ -1736,6 +1737,10 @@ const inputCodigoBarras = document.getElementById("producto-codigo");
                 const limpiado = await limpiarDatosPedidoIndividual(ped, true);
                 btn.disabled = false;
                 if (limpiado) {
+                 if (limpiado) {
+            mostrarPedidos();
+            actualizarMetricasYRanking();
+        }
                     mostrarPedidos();
                 }
             });
