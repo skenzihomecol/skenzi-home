@@ -1706,6 +1706,9 @@ actualizarIndicadorMargen();
                         <button type="button" class="boton-imprimir-etiqueta btn-ver-recibo" data-id="${escapar(p.id)}">
                             Recibo
                         </button>
+                        <button type="button" class="boton-eliminar-producto btn-eliminar-venta-completa" data-id="${escapar(p.id)}">
+    Eliminar venta
+</button>
                        ${p.datos_limpiados
     ? `<button type="button" class="boton-secundario" disabled>Datos borrados</button>`
     : `<button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(p.id)}">Borrar datos</button>`
@@ -1749,7 +1752,40 @@ actualizarIndicadorMargen();
             });
         });
     }
+listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
+    btn.addEventListener("click", async e => {
+        e.preventDefault();
+        e.stopPropagation();
 
+        const idBuscado = String(btn.dataset.id || "");
+        const ped = pedidos.find(x => String(x.id) === idBuscado || String(x.codigo) === idBuscado);
+        if (!ped) return;
+
+        const confirmar = window.confirm(`¿Eliminar por completo el pedido ${ped.codigo || ped.id}? Esta acción no se puede deshacer.`);
+        if (!confirmar) return;
+
+        btn.disabled = true;
+
+        try {
+            if (typeof supabaseClient !== "undefined" && supabaseClient) {
+                const { error } = await supabaseClient
+                    .from("pedidos")
+                    .delete()
+                    .eq("id", ped.id);
+
+                if (error) throw error;
+            }
+
+            pedidos = pedidos.filter(x => String(x.id) !== String(ped.id));
+            mostrarPedidos();
+            actualizarMetricasYRanking();
+        } catch (err) {
+            console.error("Error al eliminar la venta:", err);
+            alert("No se pudo eliminar la venta. Revisa la consola.");
+            btn.disabled = false;
+        }
+    });
+});
     function abrirDocumentoPedido(ped, tipo = "recibo") {
         if (!modalDocumento || !contenidoDocumento) return;
 
