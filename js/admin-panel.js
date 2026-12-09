@@ -335,6 +335,7 @@ async function iniciarPanel() {
         document.getElementById("producto-proveedor").value = prod.proveedor || "";
         document.getElementById("producto-costo").value = prod.costo_compra ?? 0;
         document.getElementById("producto-precio").value = prod.precio_venta ?? 0;
+actualizarIndicadorMargenProducto();
 
         const stockActual = Number(prod.existencias) || 0;
         document.getElementById("producto-stock").value = sumarStock
