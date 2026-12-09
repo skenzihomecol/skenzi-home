@@ -1,4 +1,4 @@
- /* ==========================================
+/* ==========================================
    SKENZI HOME — PANEL ADMINISTRATIVO
    INVENTARIO + 3 FOTOGRAFÍAS + ETIQUETAS
    PEDIDOS / RÓTULOS / RECIBOS + VENTAS
@@ -33,13 +33,15 @@ async function iniciarPanel() {
     const imagenesAdicionales = document.getElementById("producto-imagenes-adicionales");
     const vistaPrincipal = document.getElementById("vista-imagen-principal");
     const vistaAdicionales = document.getElementById("vista-imagenes-adicionales");
-const inputCodigoBarras = document.getElementById("producto-codigo");
+
+    const inputCodigoBarras = document.getElementById("producto-codigo");
     inputCodigoBarras?.addEventListener("keydown", evento => {
         if (evento.key === "Enter") {
             evento.preventDefault();
             evento.stopPropagation();
         }
     });
+
     const tabs = document.querySelectorAll(".admin-tab");
     const vistas = document.querySelectorAll(".admin-vista");
 
@@ -337,6 +339,20 @@ const inputCodigoBarras = document.getElementById("producto-codigo");
         if (!txt) return respaldo;
         if (esDatoClienteBorrado(txt)) return respaldo;
         return txt;
+    }
+
+    function actualizarIndicadorMargen() {
+        const costoEl = document.getElementById("producto-costo");
+        const precioEl = document.getElementById("producto-precio");
+        const indicadorEl = document.getElementById("indicador-margen");
+        if (!costoEl || !precioEl || !indicadorEl) return;
+
+        const costo = Number(costoEl.value) || 0;
+        const precio = Number(precioEl.value) || 0;
+        const ganancia = precio - costo;
+        const margen = precio > 0 ? ((ganancia / precio) * 100).toFixed(1) : "0.0";
+
+        indicadorEl.textContent = `Ganancia: ${formatearPrecio(ganancia)} (${margen}%)`;
     }
 
     // ======================================
@@ -922,10 +938,8 @@ const inputCodigoBarras = document.getElementById("producto-codigo");
                 document.getElementById("producto-precio").value = p.precio_venta ?? 0;
                 document.getElementById("producto-stock").value = p.existencias ?? 0;
                 document.getElementById("producto-stock-minimo").value = p.stock_minimo ?? 2;
-             document.getElementById("producto-costo").value = p.costo_compra ?? 0;
-document.getElementById("producto-precio").value = p.precio_venta ?? 0;
-actualizarIndicadorMargen();
                 document.getElementById("producto-codigo").value = p.codigo_barras || "";
+                actualizarIndicadorMargen();
 
                 document.getElementById("producto-activo").checked = !!p.activo;
                 const pubEl = document.getElementById("producto-publicado");
@@ -1088,6 +1102,7 @@ actualizarIndicadorMargen();
         vistaPrincipal.innerHTML = "";
         vistaAdicionales.innerHTML = "";
         mensaje.textContent = "";
+        actualizarIndicadorMargen();
         botonGuardar.textContent = "GUARDAR PRODUCTO";
         modal.hidden = false;
     }
@@ -1707,12 +1722,12 @@ actualizarIndicadorMargen();
                             Recibo
                         </button>
                         <button type="button" class="boton-eliminar-producto btn-eliminar-venta-completa" data-id="${escapar(p.id)}">
-    Eliminar venta
-</button>
-                       ${p.datos_limpiados
-    ? `<button type="button" class="boton-secundario" disabled>Datos borrados</button>`
-    : `<button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(p.id)}">Borrar datos</button>`
-}
+                            Eliminar venta
+                        </button>
+                        ${p.datos_limpiados
+                            ? `<button type="button" class="boton-secundario" disabled>Datos borrados</button>`
+                            : `<button type="button" class="boton-eliminar-producto btn-borrar-datos-pedido" data-id="${escapar(p.id)}">Borrar datos</button>`
+                        }
                     </div>
                 </article>
             `;
@@ -1743,49 +1758,60 @@ actualizarIndicadorMargen();
                 const limpiado = await limpiarDatosPedidoIndividual(ped, true);
                 btn.disabled = false;
                 if (limpiado) {
-                 if (limpiado) {
-            mostrarPedidos();
-            actualizarMetricasYRanking();
-        }
                     mostrarPedidos();
+                    actualizarMetricasYRanking();
+                }
+            });
+        });
+
+        listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
+            btn.addEventListener("click", async e => {
+                e.preventDefault();
+                e.stopPropagation();
+
+                const idBuscado = String(btn.dataset.id || "");
+                const ped = pedidos.find(
+                    x => String(x.id) === idBuscado || String(x.codigo) === idBuscado
+                );
+                if (!ped) return;
+
+                const confirmar = window.confirm(
+                    `¿Eliminar por completo el pedido #${ped.codigo || ped.id}? Esta acción no se puede deshacer.`
+                );
+                if (!confirmar) return;
+
+                btn.disabled = true;
+
+                try {
+                    if (esUuidValido(ped.id)) {
+                        await db
+                            .from("detalles_venta")
+                            .delete()
+                            .eq("venta_id", ped.id);
+
+                        const { error } = await db
+                            .from("ventas")
+                            .delete()
+                            .eq("id", ped.id);
+
+                        if (error) throw error;
+                    }
+
+                    pedidos = pedidos.filter(
+                        x => String(x.id) !== String(ped.id) && String(x.codigo) !== String(ped.codigo)
+                    );
+                    guardarPedidosLocales();
+                    mostrarPedidos();
+                    actualizarMetricasYRanking();
+                } catch (err) {
+                    console.error("Error al eliminar la venta:", err);
+                    alert("No se pudo eliminar la venta: " + (err.message || "Revisa permisos RLS en Supabase."));
+                    btn.disabled = false;
                 }
             });
         });
     }
-listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
-    btn.addEventListener("click", async e => {
-        e.preventDefault();
-        e.stopPropagation();
 
-        const idBuscado = String(btn.dataset.id || "");
-        const ped = pedidos.find(x => String(x.id) === idBuscado || String(x.codigo) === idBuscado);
-        if (!ped) return;
-
-        const confirmar = window.confirm(`¿Eliminar por completo el pedido ${ped.codigo || ped.id}? Esta acción no se puede deshacer.`);
-        if (!confirmar) return;
-
-        btn.disabled = true;
-
-        try {
-            if (typeof supabaseClient !== "undefined" && supabaseClient) {
-                const { error } = await supabaseClient
-                    .from("pedidos")
-                    .delete()
-                    .eq("id", ped.id);
-
-                if (error) throw error;
-            }
-
-            pedidos = pedidos.filter(x => String(x.id) !== String(ped.id));
-            mostrarPedidos();
-            actualizarMetricasYRanking();
-        } catch (err) {
-            console.error("Error al eliminar la venta:", err);
-            alert("No se pudo eliminar la venta. Revisa la consola.");
-            btn.disabled = false;
-        }
-    });
-});
     function abrirDocumentoPedido(ped, tipo = "recibo") {
         if (!modalDocumento || !contenidoDocumento) return;
 
@@ -2055,6 +2081,8 @@ listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
         const pedidosMesEl = document.getElementById("pedidos-mes");
         const ventasAnioEl = document.getElementById("ventas-anio");
         const pedidosAnioEl = document.getElementById("pedidos-anio");
+        const domiciliosMesEl = document.getElementById("domicilios-mes");
+        const cantDomiciliosMesEl = document.getElementById("cantidad-domicilios-mes");
 
         const estrellaNombreEl = document.getElementById("producto-estrella-nombre");
         const estrellaMetricasEl = document.getElementById("producto-estrella-metricas");
@@ -2070,21 +2098,30 @@ listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
         let sumSemana = 0, cntSemana = 0;
         let sumMes = 0, cntMes = 0;
         let sumAnio = 0, cntAnio = 0;
+        let sumDomiciliosMes = 0, cntDomiciliosMes = 0;
 
         validos.forEach(p => {
-            const total = Number(p.total) || 0;
+            const costoDomicilio = Number(p.domicilio) || 0;
+            const ventaProductos = Array.isArray(p.items) && p.items.length
+                ? p.items.reduce((acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio) || 0)), 0)
+                : Math.max(0, (Number(p.total) || 0) - costoDomicilio);
+
             const f = new Date(p.creado_en || 0);
             if (!isNaN(f.getTime())) {
                 if (f.getTime() >= hace7Dias) {
-                    sumSemana += total;
+                    sumSemana += ventaProductos;
                     cntSemana += 1;
                 }
                 if (f.getFullYear() === anioActual && f.getMonth() === mesActual) {
-                    sumMes += total;
+                    sumMes += ventaProductos;
                     cntMes += 1;
+                    if (costoDomicilio > 0) {
+                        sumDomiciliosMes += costoDomicilio;
+                        cntDomiciliosMes += 1;
+                    }
                 }
                 if (f.getFullYear() === anioActual) {
-                    sumAnio += total;
+                    sumAnio += ventaProductos;
                     cntAnio += 1;
                 }
             }
@@ -2096,6 +2133,8 @@ listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
         if (pedidosMesEl) pedidosMesEl.textContent = `${cntMes} pedido(s)`;
         if (ventasAnioEl) ventasAnioEl.textContent = formatearPrecio(sumAnio);
         if (pedidosAnioEl) pedidosAnioEl.textContent = `${cntAnio} pedido(s)`;
+        if (domiciliosMesEl) domiciliosMesEl.textContent = formatearPrecio(sumDomiciliosMes);
+        if (cantDomiciliosMesEl) cantDomiciliosMesEl.textContent = `${cntDomiciliosMes} envío(s)`;
 
         const periodo = filtroPeriodoRanking?.value || "mes";
         const filtradosPeriodo = validos.filter(p => {
@@ -2159,41 +2198,6 @@ listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
                     `<li>${escapar(p.nombre)} <small>(Stock: ${Number(p.existencias) || 0})</small></li>`
                 ).join("")}</ul>`
                 : `<p style="opacity:0.75;">Todos los productos tienen buena rotación.</p>`;
-         const domiciliosMesEl = document.getElementById("domicilios-mes");
-const cantDomiciliosMesEl = document.getElementById("cantidad-domicilios-mes");
-
-let sumDomiciliosMes = 0;
-let cntDomiciliosMes = 0;
-
-validos.forEach(p => {
-    const costoDomicilio = Number(p.domicilio) || 0;
-    const ventaProductos = Array.isArray(p.items) && p.items.length
-        ? p.items.reduce((acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio) || 0)), 0)
-        : Math.max(0, (Number(p.total) || 0) - costoDomicilio);
-
-    const f = new Date(p.creado_en || 0);
-    if (!isNaN(f.getTime())) {
-        if (f.getTime() >= hace7Dias) {
-            sumSemana += ventaProductos;
-            cntSemana += 1;
-        }
-        if (f.getFullYear() === anioActual && f.getMonth() === mesActual) {
-            sumMes += ventaProductos;
-            cntMes += 1;
-            if (costoDomicilio > 0) {
-                sumDomiciliosMes += costoDomicilio;
-                cntDomiciliosMes += 1;
-            }
-        }
-        if (f.getFullYear() === anioActual) {
-            sumAnio += ventaProductos;
-            cntAnio += 1;
-        }
-    }
-});
-
-if (domiciliosMesEl) domiciliosMesEl.textContent = formatearPrecio(sumDomiciliosMes);
-if (cantDomiciliosMesEl) cantDomiciliosMesEl.textContent = `${cntDomiciliosMes} envío(s)`;
         }
     }
 
