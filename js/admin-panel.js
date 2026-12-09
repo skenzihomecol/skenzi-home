@@ -2145,7 +2145,16 @@ listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
         const topMasVendidosEl = document.getElementById("top-mas-vendidos");
         const listaPorImpulsarEl = document.getElementById("lista-por-impulsar");
 
-        const validos = pedidos.filter(p => normalizarEstadoDB(p.estado) !== "cancelado");
+       const estadosQueCuentan = [
+    "confirmado",
+    "preparando",
+    "despachado",
+    "entregado"
+];
+
+const validos = pedidos.filter(p =>
+    estadosQueCuentan.includes(normalizarEstadoDB(p.estado))
+);
         const ahora = new Date();
         const hace7Dias = ahora.getTime() - (7 * 24 * 60 * 60 * 1000);
         const mesActual = ahora.getMonth();
