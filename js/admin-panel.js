@@ -67,7 +67,7 @@ async function iniciarPanel() {
     const BUCKET = "productos";
     const STORAGE_PEDIDOS = "skenzi_pedidos_admin";
     const STORAGE_PEDIDOS_TIENDA = "skenzi_pedidos_tienda";
-    const MS_48_HORAS = 48 * 60 * 60 * 1000;
+   const MS_72_HORAS = 72 * 60 * 60 * 1000;
     const MAX_IMAGENES_ADICIONALES = 2;
     const MAX_TAMANO_IMAGEN = 5 * 1024 * 1024;
     const correoAutorizado = "hurtado03444@gmail.com";
