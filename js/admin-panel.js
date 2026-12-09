@@ -989,9 +989,14 @@ async function iniciarPanel() {
         ventana.document.close();
     }
 
+   // ======================================
+    // PEDIDOS, RÓTULOS, RECIBOS Y LIMPIEZA 72H
     // ======================================
-    // PEDIDOS, RÓTULOS, RECIBOS Y LIMPIEZA 48H
-    // ======================================
+
+    function esDatoClienteBorrado(valor) {
+        const txt = String(valor || "").trim().toLowerCase();
+        return !txt || txt === "—" || txt.startsWith("cliente #") || txt.includes("eliminad");
+    }
 
     function leerPedidosLocales() {
         try {
@@ -1068,15 +1073,17 @@ async function iniciarPanel() {
                     0
                 );
                 const domicilio = Number(v.costo_envio ?? v.domicilio ?? 0) || 0;
-                const totalCalculado = subtotalProductos + domicilio;
-                const total = Number(v.total) > 0 ? Number(v.total) : totalCalculado;
                 const subtotal = Number(v.subtotal) > 0 ? Number(v.subtotal) : subtotalProductos;
+                const total = Number(v.total) > 0 ? Number(v.total) : (subtotal + domicilio);
 
                 const codigo = v.numero_venta != null
                     ? String(v.numero_venta)
                     : String(v.codigo || v.id || "").slice(0, 8);
 
                 const fechaCreacion = v.fecha || v.creado_en || v.created_at || new Date().toISOString();
+                const clienteRaw = v.cliente_nombre || v.cliente || v.nombre_cliente || "";
+                const dirRaw = v.cliente_direccion || v.direccion || "—";
+                const yaBorrado = esDatoClienteBorrado(clienteRaw) || esDatoClienteBorrado(dirRaw);
 
                 return {
                     id: String(v.id || codigo),
@@ -1084,13 +1091,13 @@ async function iniciarPanel() {
                     origen: v.canal === "tienda" || v.origen === "pagina" ? "pagina" : (v.origen || "supabase"),
                     estado: normalizarEstadoDB(v.estado_pedido ?? v.estado),
                     creado_en: fechaCreacion,
-                    datos_limpiados: false,
-                    cliente: v.cliente_nombre || v.cliente || v.nombre_cliente || "Cliente tienda",
-                    telefono: v.cliente_telefono || v.telefono || v.celular || "—",
+                    datos_limpiados: yaBorrado,
+                    cliente: yaBorrado ? `Cliente #${codigo}` : clienteRaw,
+                    telefono: yaBorrado ? "—" : (v.cliente_telefono || v.telefono || v.celular || "—"),
                     ciudad: v.ciudad || "Cali",
-                    barrio: v.barrio || "",
-                    direccion: v.cliente_direccion || v.direccion || "—",
-                    nota: v.notas || v.observaciones || v.nota || "",
+                    barrio: yaBorrado ? "" : (v.barrio || ""),
+                    direccion: yaBorrado ? "—" : dirRaw,
+                    nota: yaBorrado ? "" : (v.notas || v.observaciones || v.nota || ""),
                     metodo_pago: v.metodo_pago || "contra_entrega",
                     subtotal,
                     domicilio,
@@ -1118,10 +1125,21 @@ async function iniciarPanel() {
             remotos.forEach(r => {
                 const key = String(r.id || r.codigo);
                 const localExistente = mapa.get(key);
+                const limpiado = Boolean(localExistente?.datos_limpiados || r.datos_limpiados);
+                const nombreLimpio = limpiado || esDatoClienteBorrado(r.cliente)
+                    ? `Cliente #${r.codigo || r.id}`
+                    : r.cliente;
+                const dirLimpia = limpiado || esDatoClienteBorrado(r.direccion) ? "—" : r.direccion;
+
                 mapa.set(key, {
                     ...(localExistente || {}),
                     ...r,
-                    datos_limpiados: localExistente?.datos_limpiados ?? false
+                    cliente: nombreLimpio,
+                    telefono: limpiado ? "—" : r.telefono,
+                    direccion: dirLimpia,
+                    barrio: limpiado ? "" : r.barrio,
+                    nota: limpiado ? "" : r.nota,
+                    datos_limpiados: limpiado
                 });
             });
             pedidos = Array.from(mapa.values()).sort(
@@ -1135,27 +1153,53 @@ async function iniciarPanel() {
         notificacionesTienda = leerNotificacionesTiendaLocales();
     }
 
-    function purgarDatosClientesAntiguos(mostrarAviso = false) {
+    async function purgarDatosClientesAntiguos(mostrarAviso = false) {
+        const limiteMs = typeof MS_72_HORAS === "number" ? MS_72_HORAS : (72 * 60 * 60 * 1000);
         const ahora = Date.now();
         let modificados = 0;
 
-        pedidos = pedidos.map(p => {
+        for (let i = 0; i < pedidos.length; i++) {
+            const p = pedidos[i];
             const creadoMs = new Date(p.creado_en || 0).getTime();
-            if (!creadoMs || p.datos_limpiados) return p;
-            if (ahora - creadoMs >= MS_48_HORAS) {
-                modificados += 1;
-                return {
-                    ...p,
-                    cliente: "Cliente (datos >48h eliminados)",
-                    telefono: "—",
-                    direccion: "Eliminada automáticamente tras 48h",
-                    barrio: "",
-                    nota: "",
-                    datos_limpiados: true
-                };
+            if (!creadoMs || (ahora - creadoMs < limiteMs)) continue;
+
+            const yaEstabaLimpio = p.datos_limpiados
+                && esDatoClienteBorrado(p.cliente)
+                && (p.telefono === "—" || !p.telefono)
+                && esDatoClienteBorrado(p.direccion)
+                && !p.nota;
+
+            if (yaEstabaLimpio) continue;
+
+            const nombreRespaldo = `Cliente #${p.codigo || p.id}`;
+            modificados += 1;
+
+            pedidos[i] = {
+                ...p,
+                cliente: nombreRespaldo,
+                telefono: "—",
+                direccion: "—",
+                barrio: "",
+                nota: "",
+                datos_limpiados: true
+            };
+
+            if (esUuidValido(p.id)) {
+                try {
+                    await db
+                        .from("ventas")
+                        .update({
+                            cliente_nombre: nombreRespaldo,
+                            cliente_telefono: "—",
+                            cliente_direccion: "—",
+                            notas: null
+                        })
+                        .eq("id", p.id);
+                } catch (err) {
+                    console.warn("No se pudo limpiar datos en Supabase:", p.id, err);
+                }
             }
-            return p;
-        });
+        }
 
         if (modificados > 0) {
             guardarPedidosLocales();
@@ -1164,8 +1208,8 @@ async function iniciarPanel() {
         if (mostrarAviso) {
             alert(
                 modificados > 0
-                    ? `Se limpiaron los datos personales de ${modificados} pedido(s) con más de 48 horas.`
-                    : "No hay pedidos con más de 48 horas pendientes de limpieza."
+                    ? `Se limpiaron los datos personales de ${modificados} pedido(s) con más de 3 días (conservando su registro contable).`
+                    : "No hay pedidos con más de 3 días pendientes de limpieza."
             );
         }
     }
@@ -1229,6 +1273,7 @@ async function iniciarPanel() {
             const resumenItems = Array.isArray(p.items) && p.items.length
                 ? p.items.map(it => `${escapar(it.nombre)} (x${Number(it.cantidad) || 1})`).join(", ")
                 : "Producto Skenzi Home";
+            const domicilio = Number(p.domicilio) || 0;
 
             return `
                 <article class="producto-admin-card">
@@ -1237,6 +1282,7 @@ async function iniciarPanel() {
                             <h3>Pedido #${escapar(p.codigo || p.id)} · ${escapar(p.cliente)}</h3>
                             <p>${resumenItems}</p>
                             <strong>${formatearPrecio(p.total)}</strong>
+                            ${domicilio > 0 ? `<small> (Domicilio: ${formatearPrecio(domicilio)})</small>` : ""}
                             <p>Tel: ${escapar(p.telefono)} · Ciudad: ${escapar(p.ciudad || "Cali")}</p>
                             <small>
                                 Estado: <strong>${escapar(formatearEstadoUI(p.estado))}</strong>
@@ -1251,6 +1297,9 @@ async function iniciarPanel() {
                         </button>
                         <button type="button" class="boton-imprimir-etiqueta btn-ver-recibo" data-id="${escapar(p.id)}">
                             Recibo
+                        </button>
+                        <button type="button" class="boton-eliminar-producto btn-eliminar-venta-completa" data-id="${escapar(p.id)}">
+                            Eliminar venta
                         </button>
                     </div>
                 </article>
@@ -1268,6 +1317,87 @@ async function iniciarPanel() {
             btn.addEventListener("click", () => {
                 const ped = pedidos.find(x => String(x.id) === String(btn.dataset.id));
                 if (ped) abrirDocumentoPedido(ped, "recibo");
+            });
+        });
+
+        listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
+            btn.addEventListener("click", async e => {
+                e.preventDefault();
+                e.stopPropagation();
+
+                const idBuscado = String(btn.dataset.id || "");
+                const ped = pedidos.find(
+                    x => String(x.id) === idBuscado || String(x.codigo) === idBuscado
+                );
+                if (!ped) return;
+
+                const confirmar = window.confirm(
+                    `¿Eliminar definitivamente la venta #${ped.codigo || ped.id}?\n\nSe quitará del historial y dejará de sumar en las ventas y en la planilla de domicilios.`
+                );
+                if (!confirmar) return;
+
+                btn.disabled = true;
+                const textoOriginal = btn.textContent;
+                btn.textContent = "Eliminando...";
+
+                try {
+                    let ventaRemota = null;
+
+                    if (esUuidValido(ped.id)) {
+                        const { data, error } = await db
+                            .from("ventas")
+                            .select("id")
+                            .eq("id", ped.id)
+                            .maybeSingle();
+                        if (error) throw error;
+                        ventaRemota = data;
+                    }
+
+                    if (!ventaRemota && ped.codigo) {
+                        const { data, error } = await db
+                            .from("ventas")
+                            .select("id")
+                            .eq("numero_venta", String(ped.codigo))
+                            .limit(1)
+                            .maybeSingle();
+                        if (error) throw error;
+                        ventaRemota = data;
+                    }
+
+                    if (ventaRemota?.id) {
+                        const { error: errorDetalles } = await db
+                            .from("detalles_venta")
+                            .delete()
+                            .eq("venta_id", ventaRemota.id);
+                        if (errorDetalles) throw errorDetalles;
+
+                        const { data: ventaEliminada, error: errorVenta } = await db
+                            .from("ventas")
+                            .delete()
+                            .eq("id", ventaRemota.id)
+                            .select("id");
+                        if (errorVenta) throw errorVenta;
+
+                        if (!ventaEliminada || ventaEliminada.length === 0) {
+                            throw new Error("Supabase no confirmó la eliminación de la venta.");
+                        }
+                    }
+
+                    pedidos = pedidos.filter(
+                        x => String(x.id) !== String(ped.id)
+                            && String(x.codigo) !== String(ped.codigo)
+                    );
+
+                    guardarPedidosLocales();
+                    mostrarPedidos();
+                    actualizarMetricasYRanking();
+                    alert(`La venta #${ped.codigo || ped.id} fue eliminada.`);
+                } catch (err) {
+                    console.error("Error al eliminar la venta:", err);
+                    alert("No se pudo eliminar la venta.\n\n" + (err.message || "Revisa los permisos de Supabase."));
+                    btn.disabled = false;
+                    btn.textContent = textoOriginal || "Eliminar venta";
+                }
             });
         });
     }
@@ -1300,6 +1430,7 @@ async function iniciarPanel() {
                 `Cliente: ${ped.cliente}`,
                 `Pago: ${formatearMetodoPagoLegible(ped.metodo_pago)}`,
                 itemsTexto,
+                `Domicilio: ${formatearPrecio(Number(ped.domicilio) || 0)}`,
                 `Total: ${formatearPrecio(ped.total)}`
             ].filter(Boolean).join("\n");
 
@@ -1340,8 +1471,8 @@ async function iniciarPanel() {
         window.print();
     });
 
-    btnLimpiarExpirados?.addEventListener("click", () => {
-        purgarDatosClientesAntiguos(true);
+    btnLimpiarExpirados?.addEventListener("click", async () => {
+        await purgarDatosClientesAntiguos(true);
         mostrarPedidos();
     });
 
@@ -1357,6 +1488,7 @@ async function iniciarPanel() {
         const direccion = document.getElementById("pedido-direccion")?.value.trim();
         const productoId = document.getElementById("pedido-producto")?.value;
         const cantidad = Math.max(1, Math.floor(Number(document.getElementById("pedido-cantidad")?.value) || 1));
+        const domicilio = Math.max(0, Number(document.getElementById("pedido-envio")?.value) || 0);
         const metodoPagoRaw = document.getElementById("pedido-pago")?.value || "Contraentrega";
         const nota = document.getElementById("pedido-nota")?.value.trim() || "";
 
@@ -1367,7 +1499,8 @@ async function iniciarPanel() {
 
         const prod = productos.find(p => String(p.id) === String(productoId));
         const precioUnitario = Number(prod?.precio_venta) || 0;
-        const total = precioUnitario * cantidad;
+        const subtotal = precioUnitario * cantidad;
+        const total = subtotal + domicilio;
         const codigo = `SK-${Date.now().toString().slice(-6)}`;
 
         const nuevoPedido = {
@@ -1384,8 +1517,8 @@ async function iniciarPanel() {
             direccion,
             nota,
             metodo_pago: normalizarMetodoPagoDB(metodoPagoRaw),
-            subtotal: total,
-            domicilio: 0,
+            subtotal,
+            domicilio,
             total,
             items: [
                 {
@@ -1408,8 +1541,8 @@ async function iniciarPanel() {
                 notas: nota || null,
                 metodo_pago: normalizarMetodoPagoDB(metodoPagoRaw),
                 estado_pedido: "pendiente",
-                subtotal: total,
-                costo_envio: 0,
+                subtotal,
+                costo_envio: domicilio,
                 total
             };
 
@@ -1443,7 +1576,7 @@ async function iniciarPanel() {
     });
 
     // ======================================
-    // VENTAS Y RENDIMIENTO
+    // VENTAS Y PLANILLA DE DOMICILIOS
     // ======================================
 
     function actualizarMetricasYRanking() {
@@ -1454,6 +1587,11 @@ async function iniciarPanel() {
         const ventasAnioEl = document.getElementById("ventas-anio");
         const pedidosAnioEl = document.getElementById("pedidos-anio");
 
+        const domiciliosDiaEl = document.getElementById("domicilios-dia");
+        const cantDomiciliosDiaEl = document.getElementById("cantidad-domicilios-dia");
+        const domiciliosMesEl = document.getElementById("domicilios-mes");
+        const cantDomiciliosMesEl = document.getElementById("cantidad-domicilios-mes");
+
         const estrellaNombreEl = document.getElementById("producto-estrella-nombre");
         const estrellaMetricasEl = document.getElementById("producto-estrella-metricas");
         const topMasVendidosEl = document.getElementById("top-mas-vendidos");
@@ -1462,27 +1600,42 @@ async function iniciarPanel() {
         const validos = pedidos.filter(p => normalizarEstadoDB(p.estado) !== "cancelado");
         const ahora = new Date();
         const hace7Dias = ahora.getTime() - (7 * 24 * 60 * 60 * 1000);
+        const diaActual = ahora.getDate();
         const mesActual = ahora.getMonth();
         const anioActual = ahora.getFullYear();
 
         let sumSemana = 0, cntSemana = 0;
         let sumMes = 0, cntMes = 0;
         let sumAnio = 0, cntAnio = 0;
+        let sumDomiciliosDia = 0, cntDomiciliosDia = 0;
+        let sumDomiciliosMes = 0, cntDomiciliosMes = 0;
 
         validos.forEach(p => {
-            const total = Number(p.total) || 0;
+            const costoDomicilio = Number(p.domicilio) || 0;
+            const ventaProductos = Array.isArray(p.items) && p.items.length
+                ? p.items.reduce((acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio) || 0)), 0)
+                : Math.max(0, (Number(p.total) || 0) - costoDomicilio);
+
             const f = new Date(p.creado_en || 0);
             if (!isNaN(f.getTime())) {
                 if (f.getTime() >= hace7Dias) {
-                    sumSemana += total;
+                    sumSemana += ventaProductos;
                     cntSemana += 1;
                 }
                 if (f.getFullYear() === anioActual && f.getMonth() === mesActual) {
-                    sumMes += total;
+                    sumMes += ventaProductos;
                     cntMes += 1;
+                    if (costoDomicilio > 0) {
+                        sumDomiciliosMes += costoDomicilio;
+                        cntDomiciliosMes += 1;
+                    }
+                    if (f.getDate() === diaActual && costoDomicilio > 0) {
+                        sumDomiciliosDia += costoDomicilio;
+                        cntDomiciliosDia += 1;
+                    }
                 }
                 if (f.getFullYear() === anioActual) {
-                    sumAnio += total;
+                    sumAnio += ventaProductos;
                     cntAnio += 1;
                 }
             }
@@ -1494,6 +1647,11 @@ async function iniciarPanel() {
         if (pedidosMesEl) pedidosMesEl.textContent = `${cntMes} pedido(s)`;
         if (ventasAnioEl) ventasAnioEl.textContent = formatearPrecio(sumAnio);
         if (pedidosAnioEl) pedidosAnioEl.textContent = `${cntAnio} pedido(s)`;
+
+        if (domiciliosDiaEl) domiciliosDiaEl.textContent = formatearPrecio(sumDomiciliosDia);
+        if (cantDomiciliosDiaEl) cantDomiciliosDiaEl.textContent = `${cntDomiciliosDia} domicilio(s) hoy`;
+        if (domiciliosMesEl) domiciliosMesEl.textContent = formatearPrecio(sumDomiciliosMes);
+        if (cantDomiciliosMesEl) cantDomiciliosMesEl.textContent = `${cntDomiciliosMes} domicilio(s) mes`;
 
         const periodo = filtroPeriodoRanking?.value || "mes";
         const filtradosPeriodo = validos.filter(p => {
@@ -1561,7 +1719,6 @@ async function iniciarPanel() {
     }
 
     filtroPeriodoRanking?.addEventListener("change", actualizarMetricasYRanking);
-
     // ======================================
     // ARRANQUE INICIAL DEL PANEL
     // ======================================
