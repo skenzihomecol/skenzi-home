@@ -2272,6 +2272,7 @@ const validos = pedidos.filter(p =>
     // INICIAR PANEL
     // ======================================
 
+   (async () => {
     try {
         prepararControlesFormularioPedido();
         await cargarCategorias();
@@ -2288,7 +2289,7 @@ const validos = pedidos.filter(p =>
             </p>
         `;
     }
-}
+})();
 
 /* ==========================================
    CONSULTA RÁPIDA + CREAR VENTA FUSIONADOS
