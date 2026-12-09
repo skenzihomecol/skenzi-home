@@ -2120,6 +2120,41 @@ const inputCodigoBarras = document.getElementById("producto-codigo");
                     `<li>${escapar(p.nombre)} <small>(Stock: ${Number(p.existencias) || 0})</small></li>`
                 ).join("")}</ul>`
                 : `<p style="opacity:0.75;">Todos los productos tienen buena rotación.</p>`;
+         const domiciliosMesEl = document.getElementById("domicilios-mes");
+const cantDomiciliosMesEl = document.getElementById("cantidad-domicilios-mes");
+
+let sumDomiciliosMes = 0;
+let cntDomiciliosMes = 0;
+
+validos.forEach(p => {
+    const costoDomicilio = Number(p.domicilio) || 0;
+    const ventaProductos = Array.isArray(p.items) && p.items.length
+        ? p.items.reduce((acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio) || 0)), 0)
+        : Math.max(0, (Number(p.total) || 0) - costoDomicilio);
+
+    const f = new Date(p.creado_en || 0);
+    if (!isNaN(f.getTime())) {
+        if (f.getTime() >= hace7Dias) {
+            sumSemana += ventaProductos;
+            cntSemana += 1;
+        }
+        if (f.getFullYear() === anioActual && f.getMonth() === mesActual) {
+            sumMes += ventaProductos;
+            cntMes += 1;
+            if (costoDomicilio > 0) {
+                sumDomiciliosMes += costoDomicilio;
+                cntDomiciliosMes += 1;
+            }
+        }
+        if (f.getFullYear() === anioActual) {
+            sumAnio += ventaProductos;
+            cntAnio += 1;
+        }
+    }
+});
+
+if (domiciliosMesEl) domiciliosMesEl.textContent = formatearPrecio(sumDomiciliosMes);
+if (cantDomiciliosMesEl) cantDomiciliosMesEl.textContent = `${cntDomiciliosMes} envío(s)`;
         }
     }
 
