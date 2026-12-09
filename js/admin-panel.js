@@ -2084,8 +2084,7 @@ function actualizarIndicadorMargenProducto() {
     const limpio = String(val ?? "").trim().replace(/\s+/g, "");
     if (!limpio) return NaN;
     const conPunto = limpio.includes(",") && !limpio.includes(".")
-      ? limpio.replace(",", ".")
-      : limpio.replace(/,/g, "");
+     : limpio.replace(/,/g, "");
     return Number(conPunto);
   };
 
