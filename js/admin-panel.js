@@ -1764,53 +1764,109 @@ async function iniciarPanel() {
             });
         });
 
-        listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
-            btn.addEventListener("click", async e => {
-                e.preventDefault();
-                e.stopPropagation();
+ 
+listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
+    btn.addEventListener("click", async e => {
+        e.preventDefault();
+        e.stopPropagation();
 
-                const idBuscado = String(btn.dataset.id || "");
-                const ped = pedidos.find(
-                    x => String(x.id) === idBuscado || String(x.codigo) === idBuscado
-                );
-                if (!ped) return;
+        const idBuscado = String(btn.dataset.id || "");
+        const ped = pedidos.find(
+            x => String(x.id) === idBuscado || String(x.codigo) === idBuscado
+        );
 
-                const confirmar = window.confirm(
-                    `¿Eliminar por completo el pedido #${ped.codigo || ped.id}? Esta acción no se puede deshacer.`
-                );
-                if (!confirmar) return;
+        if (!ped) return;
 
-                btn.disabled = true;
+        const confirmar = window.confirm(
+            `¿Eliminar definitivamente la venta #${ped.codigo || ped.id}?\n\nSe eliminará del historial y dejará de contar en las estadísticas. Esta acción no se puede deshacer.`
+        );
 
-                try {
-                    if (esUuidValido(ped.id)) {
-                        await db
-                            .from("detalles_venta")
-                            .delete()
-                            .eq("venta_id", ped.id);
+        if (!confirmar) return;
 
-                        const { error } = await db
-                            .from("ventas")
-                            .delete()
-                            .eq("id", ped.id);
+        btn.disabled = true;
+        btn.textContent = "ELIMINANDO...";
 
-                        if (error) throw error;
-                    }
+        try {
+            let ventaRemota = null;
 
-                    pedidos = pedidos.filter(
-                        x => String(x.id) !== String(ped.id) && String(x.codigo) !== String(ped.codigo)
+            // Buscar primero por el ID de Supabase.
+            if (esUuidValido(ped.id)) {
+                const { data, error } = await db
+                    .from("ventas")
+                    .select("id")
+                    .eq("id", ped.id)
+                    .maybeSingle();
+
+                if (error) throw error;
+                ventaRemota = data;
+            }
+
+            // Si no se encontró por ID, buscar por número de venta.
+            if (!ventaRemota && ped.codigo) {
+                const { data, error } = await db
+                    .from("ventas")
+                    .select("id")
+                    .eq("numero_venta", String(ped.codigo))
+                    .limit(1)
+                    .maybeSingle();
+
+                if (error) throw error;
+                ventaRemota = data;
+            }
+
+            // Si existe en Supabase, eliminar primero sus detalles.
+            if (ventaRemota?.id) {
+                const { error: errorDetalles } = await db
+                    .from("detalles_venta")
+                    .delete()
+                    .eq("venta_id", ventaRemota.id);
+
+                if (errorDetalles) throw errorDetalles;
+
+                // Eliminar la venta y comprobar que sí fue eliminada.
+                const { data: ventaEliminada, error: errorVenta } = await db
+                    .from("ventas")
+                    .delete()
+                    .eq("id", ventaRemota.id)
+                    .select("id");
+
+                if (errorVenta) throw errorVenta;
+
+                if (!ventaEliminada || ventaEliminada.length === 0) {
+                    throw new Error(
+                        "Supabase no confirmó la eliminación de la venta."
                     );
-                    guardarPedidosLocales();
-                    mostrarPedidos();
-                    actualizarMetricasYRanking();
-                } catch (err) {
-                    console.error("Error al eliminar la venta:", err);
-                    alert("No se pudo eliminar la venta: " + (err.message || "Revisa permisos RLS en Supabase."));
-                    btn.disabled = false;
                 }
-            });
-        });
-    }
+            }
+
+            // Quitar el pedido del historial local.
+            pedidos = pedidos.filter(
+                x => String(x.id) !== String(ped.id)
+                    && String(x.codigo) !== String(ped.codigo)
+            );
+
+            guardarPedidosLocales();
+            mostrarPedidos();
+            actualizarMetricasYRanking();
+
+            alert(
+                `La venta #${ped.codigo || ped.id} fue eliminada definitivamente.`
+            );
+
+        } catch (err) {
+            console.error("Error al eliminar la venta:", err);
+
+            alert(
+                "No se pudo eliminar la venta.\n\n" +
+                (err.message || "Revisa los permisos de Supabase.")
+            );
+
+            btn.disabled = false;
+            btn.textContent = "Eliminar venta";
+        }
+    });
+});
+
 
     function abrirDocumentoPedido(ped, tipo = "recibo") {
         if (!modalDocumento || !contenidoDocumento) return;
