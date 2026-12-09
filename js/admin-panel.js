@@ -922,6 +922,9 @@ const inputCodigoBarras = document.getElementById("producto-codigo");
                 document.getElementById("producto-precio").value = p.precio_venta ?? 0;
                 document.getElementById("producto-stock").value = p.existencias ?? 0;
                 document.getElementById("producto-stock-minimo").value = p.stock_minimo ?? 2;
+             document.getElementById("producto-costo").value = p.costo_compra ?? 0;
+document.getElementById("producto-precio").value = p.precio_venta ?? 0;
+actualizarIndicadorMargen();
                 document.getElementById("producto-codigo").value = p.codigo_barras || "";
 
                 document.getElementById("producto-activo").checked = !!p.activo;
