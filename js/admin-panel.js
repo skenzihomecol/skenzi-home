@@ -2072,3 +2072,57 @@ async function iniciarPanel() {
         inicializarConsultaRapida();
     }
 })();
+function actualizarIndicadorMargenProducto() {
+  const inputCosto = document.getElementById("producto-costo");
+  const inputPrecio = document.getElementById("producto-precio");
+  const textoMargen = document.getElementById("texto-margen-producto");
+
+  if (!inputCosto || !inputPrecio || !textoMargen) return;
+
+  const normalizarNumero = (val) => {
+    if (typeof val === "number") return Number.isFinite(val) ? val : NaN;
+    const limpio = String(val ?? "").trim().replace(/\s+/g, "");
+    if (!limpio) return NaN;
+    const conPunto = limpio.includes(",") && !limpio.includes(".")
+      ? limpio.replace(",", ".")
+      : limpio.replace(/,/g, "");
+    return Number(conPunto);
+  };
+
+  const costo = normalizarNumero(inputCosto.value);
+  const precio = normalizarNumero(inputPrecio.value);
+
+  if (!Number.isFinite(costo) || !Number.isFinite(precio) || (costo === 0 && precio === 0)) {
+    textoMargen.textContent = "Ingresa costo y precio de venta";
+    return;
+  }
+
+  const ganancia = precio - costo;
+  const margenPct = precio > 0 ? (ganancia / precio) * 100 : 0;
+  const formatoCOP = (n) =>
+    new Intl.NumberFormat("es-CO", {
+      style: "currency",
+      currency: "COP",
+      maximumFractionDigits: 2
+    }).format(n);
+
+  textoMargen.textContent = `${formatoCOP(ganancia)} (${margenPct.toFixed(1)}%)`;
+}
+
+function inicializarIndicadorMargenProducto() {
+  const elCosto = document.getElementById("producto-costo");
+  const elPrecio = document.getElementById("producto-precio");
+
+  elCosto?.addEventListener("input", actualizarIndicadorMargenProducto);
+  elPrecio?.addEventListener("input", actualizarIndicadorMargenProducto);
+  elCosto?.addEventListener("change", actualizarIndicadorMargenProducto);
+  elPrecio?.addEventListener("change", actualizarIndicadorMargenProducto);
+
+  actualizarIndicadorMargenProducto();
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", inicializarIndicadorMargenProducto);
+} else {
+  inicializarIndicadorMargenProducto();
+}
