@@ -1867,7 +1867,7 @@ listaPedidosEl.querySelectorAll(".btn-eliminar-venta-completa").forEach(btn => {
     });
 });
 
-
+}
     function abrirDocumentoPedido(ped, tipo = "recibo") {
         if (!modalDocumento || !contenidoDocumento) return;
 
