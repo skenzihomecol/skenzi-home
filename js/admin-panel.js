@@ -9,7 +9,6 @@
 
 document.addEventListener("DOMContentLoaded", iniciarPanel);
 
-async function iniciarPanel() {
 
     const db = window.skenziAdminDB;
 
