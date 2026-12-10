@@ -296,3 +296,138 @@ footer {
         height: 260px;
     }
 }
+/* ==========================================
+   ORDEN DE MENÚ SUPERIOR Y PIE DE PÁGINA
+   ========================================== */
+
+html,
+body {
+    overflow-x: hidden;
+}
+
+.navegacion {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px 20px;
+    padding: 12px 20px;
+    background-color: #ffffff;
+    border-top: 1px solid #ece6dc;
+    border-bottom: 1px solid #ece6dc;
+}
+
+.navegacion a {
+    text-decoration: none;
+    color: #37352f;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 6px;
+    white-space: nowrap;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.navegacion a:hover,
+.navegacion a.activo {
+    background-color: #f4efe6;
+    color: #1f1e1b;
+}
+
+.pie-pagina {
+    background-color: #f8f5f0;
+    border-top: 1px solid #e4ddd0;
+    padding: 36px 24px 24px;
+    color: #37352f;
+}
+
+.footer-cocina-grid {
+    max-width: 1120px;
+    margin: 0 auto 24px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 24px;
+    align-items: start;
+}
+
+.pie-pagina h4 {
+    margin: 0 0 10px;
+    font-size: 15px;
+}
+
+.pie-pagina p {
+    margin: 0 0 8px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.enlaces-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.enlaces-footer a {
+    text-decoration: none;
+    color: #37352f;
+    font-size: 14px;
+}
+
+.enlaces-footer a:hover {
+    text-decoration: underline;
+}
+
+.acciones-info-footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.enlace-info-footer {
+    background: #ffffff;
+    border: 1px solid #d8cfc0;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 13px;
+    color: #37352f;
+    cursor: pointer;
+}
+
+.enlace-info-footer:hover {
+    background: #efe9de;
+}
+
+.caja-info-footer {
+    max-width: 1120px;
+    margin: 0 auto 20px;
+    padding: 14px 18px;
+    background: #ffffff;
+    border: 1px solid #d8cfc0;
+    border-radius: 8px;
+}
+
+.caja-info-footer-cabecera {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 6px;
+}
+
+#cerrar-info-cocina {
+    background: none;
+    border: none;
+    font-size: 16px;
+    cursor: pointer;
+    color: #37352f;
+}
+
+.copyright {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding-top: 16px;
+    border-top: 1px solid #e4ddd0;
+    text-align: center;
+    font-size: 13px;
+    opacity: 0.85;
+}
