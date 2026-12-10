@@ -1,12 +1,14 @@
 <!DOCTYPE html>
 <html lang="es">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Cocina | Skenzi Home</title>
 
+    <meta name="description" content="Descubre utensilios, accesorios y productos prácticos para tu cocina en Skenzi Home.">
+
+    <link rel="stylesheet" href="css/index.css">
     <link rel="stylesheet" href="css/cocina.css">
 </head>
 
@@ -15,33 +17,59 @@
     <!-- ENCABEZADO -->
     <header class="encabezado">
 
-        <a href="index.html" class="logo">
-            SKENZI HOME
-        </a>
+        <div class="barra-superior">
 
-        <a href="carrito.html" class="carrito">
-            🛒 Mi carrito
-        </a>
+            <a href="index.html" class="logo">
+                <span>SKENZI</span>
+                <small>HOME</small>
+            </a>
+
+            <form class="buscador" id="form-busqueda-cocina">
+                <input
+                    type="search"
+                    id="buscar-producto-cocina"
+                    placeholder="¿Qué estás buscando?"
+                >
+                <button type="submit">Buscar</button>
+            </form>
+
+            <a href="carrito.html" class="enlace-carrito">
+                🛒 Mi carrito
+                <span id="contador-carrito">0</span>
+            </a>
+
+        </div>
+
+        <!-- NAVEGACIÓN -->
+        <nav class="navegacion">
+
+            <a href="index.html">Inicio</a>
+
+            <div class="menu-categorias">
+                <button id="boton-categorias" type="button">
+                    Categorías ▾
+                </button>
+
+                <div class="desplegable" id="lista-categorias">
+                    <a href="hogar.html">Hogar</a>
+                    <a href="cocina.html" class="activo">Cocina</a>
+                    <a href="cocina.html">Cortinas</a>
+                    <a href="juguetes.html">Juguetes</a>
+                    <a href="herramientas.html">Herramientas</a>
+                    <a href="belleza.html">Belleza</a>
+                </div>
+            </div>
+
+            <a href="novedades.html">Novedades</a>
+            <a href="contacto.html">Contacto</a>
+
+        </nav>
 
     </header>
 
-    <!-- MENÚ -->
-    <nav class="navegacion" aria-label="Navegación principal">
-
-        <a href="index.html">Inicio</a>
-        <a href="hogar.html">Hogar</a>
-        <a href="cocina.html" class="activo">Cocina</a>
-        <a href="juguetes.html">Juguetes</a>
-        <a href="herramientas.html">Herramientas</a>
-        <a href="belleza.html">Belleza</a>
-        <a href="novedades.html">Novedades</a>
-        <a href="contacto.html">Contacto</a>
-
-    </nav>
-
     <main>
 
-        <!-- PORTADA -->
+        <!-- PORTADA COCINA -->
         <section class="portada-cocina">
 
             <div class="contenido-portada">
@@ -74,8 +102,8 @@
 
         </section>
 
-        <!-- CATÁLOGO -->
-        <section class="catalogo-cocina">
+        <!-- CATÁLOGO COCINA -->
+        <section class="catalogo-cocina" id="catalogo-cocina">
 
             <div class="titulo-cocina">
 
@@ -101,64 +129,185 @@
 
     </main>
 
-    <!-- PIE DE PÁGINA -->
+    <!-- PIE DE PÁGINA FUNCIONAL -->
     <footer class="pie-pagina" id="pie-cocina">
 
-        <p>
-            © 2026 Skenzi Home. Todos los derechos reservados.
-        </p>
+        <div class="footer-grid">
 
-        <div class="enlaces-footer">
-            <a href="index.html">Inicio</a>
-            <a href="hogar.html">Hogar</a>
-            <a href="carrito.html">Mi carrito</a>
-            <a href="contacto.html">Contacto</a>
-            <button type="button" class="enlace-info-footer" data-info-cocina="pagos">Medios de pago</button>
-            <button type="button" class="enlace-info-footer" data-info-cocina="garantias">Garantías</button>
+            <div>
+                <a href="index.html" class="logo-footer">
+                    SKENZI HOME
+                </a>
+                <p>
+                    Productos que hacen tu vida más práctica.
+                </p>
+                <p>
+                    <small>Entregas en Cali y coordinación de envíos a todo el país.</small>
+                </p>
+            </div>
+
+            <div>
+                <h4>Explorar</h4>
+                <div class="enlaces-footer">
+                    <a href="index.html">Inicio</a>
+                    <a href="hogar.html">Hogar</a>
+                    <a href="cocina.html">Cocina</a>
+                    <a href="belleza.html">Belleza</a>
+                    <a href="novedades.html">Novedades</a>
+                    <a href="carrito.html">Mi carrito</a>
+                    <a href="contacto.html">Contacto</a>
+                </div>
+            </div>
+
+            <div>
+                <h4>Medios de pago</h4>
+                <ul class="lista-footer-info">
+                    <li>Contraentrega (según cobertura)</li>
+                    <li>Nequi y transferencia bancaria</li>
+                    <li>Efectivo al coordinar entrega</li>
+                </ul>
+                <button type="button" class="enlace-info-footer" data-info-cocina="pagos">
+                    Ver detalles de pago
+                </button>
+            </div>
+
+            <div>
+                <h4>Garantías y confianza</h4>
+                <ul class="lista-footer-info">
+                    <li>Respaldo por defectos de fábrica</li>
+                    <li>Reporte al recibir por daños en envío</li>
+                    <li>Atención directa y soporte</li>
+                </ul>
+                <div class="acciones-info-footer">
+                    <button type="button" class="enlace-info-footer" data-info-cocina="garantias">
+                        Garantías y cambios
+                    </button>
+                    <button type="button" class="enlace-info-footer" data-info-cocina="privacidad">
+                        Privacidad y datos
+                    </button>
+                </div>
+            </div>
+
         </div>
 
         <div id="caja-info-cocina" class="caja-info-footer" hidden>
-            <strong id="titulo-info-cocina">Información</strong>
+            <div class="caja-info-footer-cabecera">
+                <strong id="titulo-info-cocina">Información</strong>
+                <button type="button" id="cerrar-info-cocina" aria-label="Cerrar información">✕</button>
+            </div>
             <p id="texto-info-cocina"></p>
-            <button type="button" id="cerrar-info-cocina">Cerrar</button>
         </div>
+
+        <p class="copyright">
+            © 2026 Skenzi Home. Todos los derechos reservados.
+        </p>
 
     </footer>
 
-    <!-- CONEXIÓN SUPABASE -->
+    <!-- BOTÓN FLOTANTE DE CARRITO -->
+    <a href="carrito.html" class="carrito-flotante" aria-label="Ir a mi carrito">
+        <span class="icono-carrito">🛒</span>
+        <span>Mi carrito</span>
+        <span class="contador-flotante" id="contador-carrito-flotante">0</span>
+    </a>
+
+    <!-- SCRIPTS -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-
     <script src="js/supabase.js"></script>
-
     <script src="js/cocina.js"></script>
 
     <script>
     (function () {
-        const info = {
+        const textosFooter = {
             pagos: {
-                titulo: "Medios de pago",
-                texto: "Aceptamos contraentrega (según zona de cobertura), Nequi, transferencia bancaria y efectivo."
+                titulo: "Medios de pago disponibles",
+                cuerpo: "Aceptamos contraentrega (según zona de cobertura), Nequi, transferencia bancaria y efectivo. Al confirmar tu pedido te indicamos los pasos y datos según tu ciudad."
             },
             garantias: {
-                titulo: "Garantías y cambios",
-                texto: "Respaldo por defectos de fábrica. Si llega incompleto o averiado en el envío, repórtalo con foto o video al recibir."
+                titulo: "Garantías, cambios y devoluciones",
+                cuerpo: "Los productos cuentan con respaldo ante defectos de fábrica. Si un artículo llega incompleto o averiado en el transporte, repórtalo con foto o video al momento de recibirlo conservando su empaque para gestionar la revisión o cambio."
+            },
+            privacidad: {
+                titulo: "Privacidad y manejo de datos",
+                cuerpo: "Usamos tus datos de contacto y dirección exclusivamente para gestionar tu pedido, coordinar la entrega y brindarte atención."
             }
         };
+
         const caja = document.getElementById("caja-info-cocina");
         const tituloEl = document.getElementById("titulo-info-cocina");
         const textoEl = document.getElementById("texto-info-cocina");
+        const btnCerrar = document.getElementById("cerrar-info-cocina");
+
         document.querySelectorAll("[data-info-cocina]").forEach(btn => {
             btn.addEventListener("click", () => {
-                const item = info[btn.getAttribute("data-info-cocina")];
+                const clave = btn.getAttribute("data-info-cocina");
+                const item = textosFooter[clave];
                 if (!item || !caja || !tituloEl || !textoEl) return;
                 tituloEl.textContent = item.titulo;
-                textoEl.textContent = item.texto;
+                textoEl.textContent = item.cuerpo;
                 caja.hidden = false;
             });
         });
-        document.getElementById("cerrar-info-cocina")?.addEventListener("click", () => {
+
+        btnCerrar?.addEventListener("click", () => {
             if (caja) caja.hidden = true;
         });
+
+        const btnCat = document.getElementById("boton-categorias");
+        const listaCat = document.getElementById("lista-categorias");
+
+        btnCat?.addEventListener("click", e => {
+            e.stopPropagation();
+            listaCat?.classList.toggle("abierto");
+            if (listaCat && getComputedStyle(listaCat).display === "none") {
+                listaCat.style.display = "block";
+            } else if (listaCat && listaCat.style.display === "block") {
+                listaCat.style.display = "";
+            }
+        });
+
+        document.addEventListener("click", e => {
+            if (listaCat && !e.target.closest(".menu-categorias")) {
+                listaCat.classList.remove("abierto");
+                listaCat.style.display = "";
+            }
+        });
+
+        const formBusq = document.getElementById("form-busqueda-cocina");
+        const inputBusq = document.getElementById("buscar-producto-cocina");
+        formBusq?.addEventListener("submit", e => {
+            e.preventDefault();
+            const q = (inputBusq?.value || "").trim().toLowerCase();
+            document.querySelectorAll("#galeria-cocina .producto-cocina").forEach(card => {
+                const texto = (card.textContent || "").toLowerCase();
+                card.style.display = !q || texto.includes(q) ? "" : "none";
+            });
+        });
+
+        function obtenerCantidadCarrito() {
+            try {
+                const raw = JSON.parse(localStorage.getItem("skenzi_carrito") || "[]");
+                if (!Array.isArray(raw)) return 0;
+                return raw.reduce((total, item) => total + (Number(item?.cantidad) || 0), 0);
+            } catch {
+                return 0;
+            }
+        }
+
+        function sincronizarContadoresCarrito() {
+            const total = obtenerCantidadCarrito();
+            const contHeader = document.getElementById("contador-carrito");
+            const contFlotante = document.getElementById("contador-carrito-flotante");
+            if (contHeader) contHeader.textContent = String(total);
+            if (contFlotante) contFlotante.textContent = String(total);
+        }
+
+        document.addEventListener("DOMContentLoaded", sincronizarContadoresCarrito);
+        window.addEventListener("storage", sincronizarContadoresCarrito);
+        document.addEventListener("click", () => {
+            setTimeout(sincronizarContadoresCarrito, 60);
+        });
+        setInterval(sincronizarContadoresCarrito, 600);
     })();
     </script>
 
