@@ -2,7 +2,7 @@
    SKENZI HOME — PANEL ADMINISTRATIVO
    INVENTARIO + 3 FOTOGRAFÍAS + ETIQUETAS
    PEDIDOS / RÓTULOS / RECIBOS + VENTAS
-   + CONSULTA RÁPIDA DE PRECIO Y STOCK
+   + COMISIONES BODEGA JH + CONSULTA RÁPIDA
    ========================================== */
 
 "use strict";
@@ -63,14 +63,24 @@ async function iniciarPanel() {
     let productoEnEdicion = null;
     let textoDocumentoActual = "";
     let tituloDocumentoActual = "Documento";
+    let periodoReciboJH = "semana";
 
     const BUCKET = "productos";
     const STORAGE_PEDIDOS = "skenzi_pedidos_admin";
     const STORAGE_PEDIDOS_TIENDA = "skenzi_pedidos_tienda";
-   const MS_72_HORAS = 72 * 60 * 60 * 1000;
+    const STORAGE_COBROS_JH_PAGADOS = "skenzi_cobros_jh_pagados_v1";
+    const COMISION_VENTA_BODEGA_JH = 10000;
+    const MS_72_HORAS = 72 * 60 * 60 * 1000;
     const MAX_IMAGENES_ADICIONALES = 2;
     const MAX_TAMANO_IMAGEN = 5 * 1024 * 1024;
     const correoAutorizado = "hurtado03444@gmail.com";
+
+    const PROVEEDORES_BASE = [
+        "Bodega JH",
+        "Bodega Estancia",
+        "Variedades Castaño",
+        "Kingko Cortinas"
+    ];
 
     const ESTADOS_VALIDOS_DB = [
         "pendiente",
@@ -202,6 +212,243 @@ async function iniciarPanel() {
         return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(valor || ""));
     }
 
+    // ======================================
+    // PROVEEDORES Y COMISIONES BODEGA JH
+    // ======================================
+
+    function prepararSelectorProveedores(valorActual = "") {
+        const selectProv = document.getElementById("producto-proveedor");
+        if (!selectProv) return;
+
+        const actualLimpio = String(valorActual || "").trim();
+        const existentes = new Set(
+            Array.from(selectProv.options).map(opt => String(opt.value || "").trim())
+        );
+
+        const candidatos = [...PROVEEDORES_BASE];
+        if (actualLimpio) candidatos.push(actualLimpio);
+
+        candidatos.forEach(nombreProv => {
+            const limpio = String(nombreProv || "").trim();
+            if (!limpio || existentes.has(limpio)) return;
+            const opcion = document.createElement("option");
+            opcion.value = limpio;
+            opcion.textContent = limpio;
+            selectProv.appendChild(opcion);
+            existentes.add(limpio);
+        });
+
+        if (actualLimpio) {
+            selectProv.value = actualLimpio;
+        }
+    }
+
+    function obtenerProveedorDeItem(item) {
+        if (!item) return "";
+        if (item.proveedor) return String(item.proveedor).trim();
+        const prod = productos.find(
+            p => String(p.id) === String(item.producto_id)
+                || String(p.nombre || "").trim().toLowerCase() === String(item.nombre || "").trim().toLowerCase()
+        );
+        return String(prod?.proveedor || "").trim();
+    }
+
+    function esPedidoBodegaJH(pedido) {
+        if (!pedido) return false;
+        const provDirecto = String(pedido.proveedor || "").toLowerCase();
+        if (provDirecto.includes("bodega jh")) return true;
+
+        const items = Array.isArray(pedido.items) ? pedido.items : [];
+        if (items.some(it => obtenerProveedorDeItem(it).toLowerCase().includes("bodega jh"))) {
+            return true;
+        }
+
+        const texto = JSON.stringify(pedido).toLowerCase();
+        return texto.includes("bodega jh");
+    }
+
+    function leerCobrosPagadosJH() {
+        try {
+            const raw = localStorage.getItem(STORAGE_COBROS_JH_PAGADOS);
+            const arr = raw ? JSON.parse(raw) : [];
+            return Array.isArray(arr) ? arr.map(String) : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    function guardarCobrosPagadosJH(ids) {
+        try {
+            localStorage.setItem(STORAGE_COBROS_JH_PAGADOS, JSON.stringify([...new Set(ids.map(String))]));
+        } catch (_) {}
+    }
+
+    function estaEnPeriodoJH(fechaStr, periodo = "semana") {
+        const fecha = new Date(fechaStr || 0);
+        if (isNaN(fecha.getTime())) return false;
+        const ahora = new Date();
+
+        if (periodo === "mes") {
+            return fecha.getFullYear() === ahora.getFullYear() && fecha.getMonth() === ahora.getMonth();
+        }
+
+        const hace7Dias = ahora.getTime() - (7 * 24 * 60 * 60 * 1000);
+        return fecha.getTime() >= hace7Dias;
+    }
+
+    function obtenerResumenCobrosJH(periodo = "semana") {
+        const pagadosSet = new Set(leerCobrosPagadosJH());
+        const validos = pedidos.filter(p => normalizarEstadoDB(p.estado) !== "cancelado");
+
+        const filas = validos
+            .filter(p => esPedidoBodegaJH(p) && estaEnPeriodoJH(p.creado_en, periodo))
+            .map(p => {
+                const idCobro = String(p.id || p.codigo);
+                const pagado = pagadosSet.has(idCobro);
+                return {
+                    id: idCobro,
+                    codigo: p.codigo || p.id,
+                    fecha: p.creado_en,
+                    comision: COMISION_VENTA_BODEGA_JH,
+                    pagado
+                };
+            });
+
+        const pendientes = filas.filter(f => !f.pagado);
+        const pagados = filas.filter(f => f.pagado);
+
+        return {
+            periodo,
+            filas,
+            pendientes,
+            pagados,
+            totalPendiente: pendientes.length * COMISION_VENTA_BODEGA_JH,
+            totalPagado: pagados.length * COMISION_VENTA_BODEGA_JH
+        };
+    }
+
+    function confirmarCobrosPeriodoJH(periodo = "semana") {
+        const resumen = obtenerResumenCobrosJH(periodo);
+        if (!resumen.pendientes.length) return resumen;
+        const actual = leerCobrosPagadosJH();
+        guardarCobrosPagadosJH([...actual, ...resumen.pendientes.map(f => f.id)]);
+        return obtenerResumenCobrosJH(periodo);
+    }
+
+    function construirTextoReciboJH(periodo = "semana") {
+        const resumen = obtenerResumenCobrosJH(periodo);
+        const etiquetaPeriodo = periodo === "mes" ? "MES ACTUAL" : "ÚLTIMA SEMANA";
+
+        const detalle = resumen.filas.length
+            ? resumen.filas.map(f =>
+                `- Venta #${f.codigo}: ${formatearPrecio(f.comision)} [${f.pagado ? "PAGADA / INACTIVA" : "PENDIENTE"}]`
+            ).join("\n")
+            : "- Sin ventas de Bodega JH en este período.";
+
+        return [
+            "SKENZI HOME — RECIBO DE COMISIONES BODEGA JH",
+            `Período: ${etiquetaPeriodo}`,
+            `Comisión por venta: ${formatearPrecio(COMISION_VENTA_BODEGA_JH)}`,
+            detalle,
+            `Pendiente por cobrar: ${formatearPrecio(resumen.totalPendiente)} (${resumen.pendientes.length} venta(s))`,
+            `Ya canceladas / inactivas: ${formatearPrecio(resumen.totalPagado)} (${resumen.pagados.length} venta(s))`
+        ].join("\n");
+    }
+
+    function renderizarBloqueComisionesJH() {
+        const vistaVentas = document.getElementById("vista-ventas");
+        if (!vistaVentas) return;
+
+        let bloque = document.getElementById("bloque-comisiones-bodega-jh");
+        if (!bloque) {
+            bloque = document.createElement("section");
+            bloque.id = "bloque-comisiones-bodega-jh";
+            bloque.className = "panel-caja";
+            bloque.style.marginTop = "18px";
+            bloque.style.padding = "16px";
+            bloque.style.borderRadius = "10px";
+            bloque.style.border = "1px solid rgba(0,0,0,0.12)";
+            vistaVentas.appendChild(bloque);
+        }
+
+        const resumen = obtenerResumenCobrosJH(periodoReciboJH);
+
+        bloque.innerHTML = `
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
+                <div>
+                    <h3 style="margin:0;">Comisiones Bodega JH (Solo ganancia por venta)</h3>
+                    <small style="opacity:0.8;">Excluidas de las ventas generales · ${formatearPrecio(COMISION_VENTA_BODEGA_JH)} por venta</small>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                    <select id="select-periodo-jh" style="padding:6px 10px;">
+                        <option value="semana" ${periodoReciboJH === "semana" ? "selected" : ""}>Esta semana</option>
+                        <option value="mes" ${periodoReciboJH === "mes" ? "selected" : ""}>Este mes</option>
+                    </select>
+                    <button type="button" id="btn-confirmar-cobros-jh" class="boton-editar-producto">
+                        Confirmar cobros (${resumen.pendientes.length})
+                    </button>
+                    <button type="button" id="btn-recibo-jh-modal" class="boton-imprimir-etiqueta">
+                        Recibo JH
+                    </button>
+                </div>
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;gap:20px;margin-bottom:12px;">
+                <div>
+                    <small>Pendiente por cobrar:</small>
+                    <div><strong>${formatearPrecio(resumen.totalPendiente)}</strong> (${resumen.pendientes.length} venta(s))</div>
+                </div>
+                <div>
+                    <small>Canceladas / Inactivas:</small>
+                    <div><strong>${formatearPrecio(resumen.totalPagado)}</strong> (${resumen.pagados.length} venta(s))</div>
+                </div>
+            </div>
+
+            ${resumen.filas.length ? `
+                <ul style="padding-left:18px;margin:0;">
+                    ${resumen.filas.map(f => `
+                        <li style="${f.pagado ? "opacity:0.55;text-decoration:line-through;" : ""}">
+                            Venta #${escapar(f.codigo)} — ${formatearPrecio(f.comision)}
+                            <strong>(${f.pagado ? "Pagada / Inactiva" : "Pendiente"})</strong>
+                        </li>
+                    `).join("")}
+                </ul>
+            ` : `<p style="margin:0;opacity:0.75;">No hay ventas de Bodega JH en este período.</p>`}
+        `;
+
+        document.getElementById("select-periodo-jh")?.addEventListener("change", e => {
+            periodoReciboJH = e.target.value === "mes" ? "mes" : "semana";
+            renderizarBloqueComisionesJH();
+        });
+
+        document.getElementById("btn-confirmar-cobros-jh")?.addEventListener("click", () => {
+            const actual = obtenerResumenCobrosJH(periodoReciboJH);
+            if (!actual.pendientes.length) {
+                alert("No hay cobros pendientes para confirmar en este período.");
+                return;
+            }
+            const ok = window.confirm(
+                `¿Confirmar como pagados ${actual.pendientes.length} cobro(s) de Bodega JH por ${formatearPrecio(actual.totalPendiente)}? Quedarán marcados como inactivos.`
+            );
+            if (!ok) return;
+            confirmarCobrosPeriodoJH(periodoReciboJH);
+            renderizarBloqueComisionesJH();
+            alert("Cobros confirmados y marcados como inactivos.");
+        });
+
+        document.getElementById("btn-recibo-jh-modal")?.addEventListener("click", () => {
+            if (!modalDocumento || !contenidoDocumento) return;
+            textoDocumentoActual = construirTextoReciboJH(periodoReciboJH);
+            tituloDocumentoActual = "Recibo Comisiones Bodega JH";
+            if (etiquetaDocumento) etiquetaDocumento.textContent = "RECIBO COMISIONES JH";
+            if (tituloDocumento) tituloDocumento.textContent = periodoReciboJH === "mes" ? "Mes actual" : "Última semana";
+            contenidoDocumento.innerHTML = `<pre style="white-space:pre-wrap;font-family:inherit;margin:0;">${escapar(textoDocumentoActual)}</pre>`;
+            modalDocumento.hidden = false;
+        });
+    }
+
+    prepararSelectorProveedores("");
+
     function generarHuellaCliente(cliente, telefono) {
         const telLimpio = String(telefono || "").replace(/\D+/g, "");
         const base = telLimpio.length >= 7
@@ -332,10 +579,12 @@ async function iniciarPanel() {
         document.getElementById("producto-nombre").value = prod.nombre || "";
         document.getElementById("producto-descripcion").value = prod.descripcion || "";
         document.getElementById("producto-categoria").value = prod.categoria_id || "";
-        document.getElementById("producto-proveedor").value = prod.proveedor || "";
+        prepararSelectorProveedores(prod.proveedor || "");
         document.getElementById("producto-costo").value = prod.costo_compra ?? 0;
         document.getElementById("producto-precio").value = prod.precio_venta ?? 0;
-actualizarIndicadorMargenProducto();
+        if (typeof actualizarIndicadorMargenProducto === "function") {
+            actualizarIndicadorMargenProducto();
+        }
 
         const stockActual = Number(prod.existencias) || 0;
         document.getElementById("producto-stock").value = sumarStock
@@ -846,6 +1095,7 @@ actualizarIndicadorMargenProducto();
     botonNuevo?.addEventListener("click", () => {
         productoEnEdicion = null;
         formulario.reset();
+        prepararSelectorProveedores("");
         vistaPrincipal.innerHTML = "";
         vistaAdicionales.innerHTML = "";
         actualizarEstadoLector("Listo para lector físico (PC), cámara (celular) o escritura manual.");
@@ -871,7 +1121,8 @@ actualizarIndicadorMargenProducto();
 
             const nombre = document.getElementById("producto-nombre").value.trim();
             const categoriaId = document.getElementById("producto-categoria").value;
-            const proveedor = document.getElementById("producto-proveedor").value;
+            const proveedorIngresado = document.getElementById("producto-proveedor").value.trim();
+            const proveedor = proveedorIngresado || String(productoEnEdicion?.proveedor || "").trim();
             const descripcion = document.getElementById("producto-descripcion").value.trim();
             const costoCompra = Number(document.getElementById("producto-costo").value) || 0;
             const precioVenta = Number(document.getElementById("producto-precio").value) || 0;
@@ -990,7 +1241,7 @@ actualizarIndicadorMargenProducto();
         ventana.document.close();
     }
 
-   // ======================================
+    // ======================================
     // PEDIDOS, RÓTULOS, RECIBOS Y LIMPIEZA 72H
     // ======================================
 
@@ -1612,20 +1863,23 @@ actualizarIndicadorMargenProducto();
         let sumDomiciliosMes = 0, cntDomiciliosMes = 0;
 
         validos.forEach(p => {
+            const esJH = esPedidoBodegaJH(p);
             const costoDomicilio = Number(p.domicilio) || 0;
-            const ventaProductos = Array.isArray(p.items) && p.items.length
-                ? p.items.reduce((acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio) || 0)), 0)
-                : Math.max(0, (Number(p.total) || 0) - costoDomicilio);
+            const ventaProductos = esJH
+                ? 0
+                : (Array.isArray(p.items) && p.items.length
+                    ? p.items.reduce((acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio) || 0)), 0)
+                    : Math.max(0, (Number(p.total) || 0) - costoDomicilio));
 
             const f = new Date(p.creado_en || 0);
             if (!isNaN(f.getTime())) {
                 if (f.getTime() >= hace7Dias) {
                     sumSemana += ventaProductos;
-                    cntSemana += 1;
+                    if (!esJH) cntSemana += 1;
                 }
                 if (f.getFullYear() === anioActual && f.getMonth() === mesActual) {
                     sumMes += ventaProductos;
-                    cntMes += 1;
+                    if (!esJH) cntMes += 1;
                     if (costoDomicilio > 0) {
                         sumDomiciliosMes += costoDomicilio;
                         cntDomiciliosMes += 1;
@@ -1637,7 +1891,7 @@ actualizarIndicadorMargenProducto();
                 }
                 if (f.getFullYear() === anioActual) {
                     sumAnio += ventaProductos;
-                    cntAnio += 1;
+                    if (!esJH) cntAnio += 1;
                 }
             }
         });
@@ -1653,6 +1907,8 @@ actualizarIndicadorMargenProducto();
         if (cantDomiciliosDiaEl) cantDomiciliosDiaEl.textContent = `${cntDomiciliosDia} domicilio(s) hoy`;
         if (domiciliosMesEl) domiciliosMesEl.textContent = formatearPrecio(sumDomiciliosMes);
         if (cantDomiciliosMesEl) cantDomiciliosMesEl.textContent = `${cntDomiciliosMes} domicilio(s) mes`;
+
+        renderizarBloqueComisionesJH();
 
         const periodo = filtroPeriodoRanking?.value || "mes";
         const filtradosPeriodo = validos.filter(p => {
@@ -1720,6 +1976,7 @@ actualizarIndicadorMargenProducto();
     }
 
     filtroPeriodoRanking?.addEventListener("change", actualizarMetricasYRanking);
+
     // ======================================
     // ARRANQUE INICIAL DEL PANEL
     // ======================================
@@ -1815,15 +2072,27 @@ actualizarIndicadorMargenProducto();
                 if (el) el.checked = Boolean(val);
             };
 
+            const selectProv = document.getElementById("producto-proveedor");
+            const provVal = String(prod.proveedor || "").trim();
+            if (selectProv && provVal && !Array.from(selectProv.options).some(o => o.value === provVal)) {
+                const opt = document.createElement("option");
+                opt.value = provVal;
+                opt.textContent = provVal;
+                selectProv.appendChild(opt);
+            }
+
             setVal("producto-nombre", prod.nombre || "");
             setVal("producto-descripcion", prod.descripcion || "");
             setVal("producto-categoria", prod.categoria_id || "");
-            setVal("producto-proveedor", prod.proveedor || "");
+            setVal("producto-proveedor", provVal);
             setVal("producto-costo", prod.costo_compra ?? 0);
             setVal("producto-precio", prod.precio_venta ?? 0);
             setVal("producto-stock", Number(prod.existencias) || 0);
             setVal("producto-stock-minimo", Number(prod.stock_minimo) || 2);
             setVal("producto-codigo", prod.codigo_barras || "");
+            if (typeof actualizarIndicadorMargenProducto === "function") {
+                actualizarIndicadorMargenProducto();
+            }
 
             setChk("producto-activo", prod.activo !== false);
             setChk("producto-publicado", prod.activo !== false);
@@ -1873,7 +2142,8 @@ actualizarIndicadorMargenProducto();
                 : lista.filter(p =>
                     String(p.codigo_barras || "").toLowerCase().includes(termino) ||
                     String(p.sku || "").toLowerCase().includes(termino) ||
-                    String(p.nombre || "").toLowerCase().includes(termino)
+                    String(p.nombre || "").toLowerCase().includes(termino) ||
+                    String(p.proveedor || "").toLowerCase().includes(termino)
                 );
 
             if (!coincidencias.length) {
@@ -1901,6 +2171,9 @@ actualizarIndicadorMargenProducto();
                     : stock <= stockMin
                         ? `Stock bajo (${stock} und. — mín. ${stockMin})`
                         : `${stock} unidades disponibles`;
+                const provTexto = p.proveedor && String(p.proveedor).trim()
+                    ? escaparSeguro(p.proveedor)
+                    : "No registrado";
 
                 return `
                     <article class="producto-admin-card" style="margin-bottom: 12px;">
@@ -1920,6 +2193,9 @@ actualizarIndicadorMargenProducto();
                                     <span style="font-size: 0.85rem; opacity: 0.8; margin-left: 8px;">
                                         (Costo: ${formatPrecioSeguro(p.costo_compra)})
                                     </span>
+                                </p>
+                                <p style="font-size: 0.9rem; margin: 4px 0;">
+                                    <strong>Proveedor:</strong> ${provTexto}
                                 </p>
                                 <small>
                                     ${escaparSeguro(estadoStock)} · ${p.activo !== false ? "Activo" : "Inactivo"}
@@ -2073,6 +2349,7 @@ actualizarIndicadorMargenProducto();
         inicializarConsultaRapida();
     }
 })();
+
 function actualizarIndicadorMargenProducto() {
   const inputCosto = document.getElementById("producto-costo");
   const inputPrecio = document.getElementById("producto-precio");
