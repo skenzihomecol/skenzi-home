@@ -6,7 +6,7 @@
 
     <title>Skenzi Home | Tienda Virtual</title>
 
-    <meta name="description" content="Descubre productos para tu hogar, cocina, tecnología y mucho más en Skenzi Home.">
+    <meta name="description" content="Descubre productos para tu hogar, cocina y mucho más en Skenzi Home.">
 
     <link rel="stylesheet" href="css/index.css">
 </head>
@@ -55,9 +55,7 @@
                     <a href="cocina.html">Cortinas</a>
                     <a href="juguetes.html">Juguetes</a>
                     <a href="herramientas.html">Herramientas</a>
-                    <a href="deporte.html">Deporte</a>
                     <a href="belleza.html">Belleza</a>
-                    <a href="tecnologia.html">Tecnología</a>
                 </div>
             </div>
 
@@ -192,21 +190,73 @@
 
     </main>
 
-    <!-- PIE DE PÁGINA -->
-    <footer class="pie-pagina">
+    <!-- PIE DE PÁGINA FUNCIONAL -->
+    <footer class="pie-pagina" id="pie-skenzi">
 
-        <a href="index.html" class="logo-footer">
-            SKENZI HOME
-        </a>
+        <div class="footer-grid">
 
-        <p>
-            Productos que hacen tu vida más práctica.
-        </p>
+            <div>
+                <a href="index.html" class="logo-footer">
+                    SKENZI HOME
+                </a>
+                <p>
+                    Productos que hacen tu vida más práctica.
+                </p>
+                <p>
+                    <small>Entregas en Cali y coordinación de envíos a todo el país.</small>
+                </p>
+            </div>
 
-        <div class="enlaces-footer">
-            <a href="index.html">Inicio</a>
-            <a href="novedades.html">Novedades</a>
-            <a href="contacto.html">Contacto</a>
+            <div>
+                <h4>Explorar</h4>
+                <div class="enlaces-footer">
+                    <a href="index.html">Inicio</a>
+                    <a href="hogar.html">Hogar</a>
+                    <a href="cocina.html">Cocina</a>
+                    <a href="belleza.html">Belleza</a>
+                    <a href="novedades.html">Novedades</a>
+                    <a href="carrito.html">Mi carrito</a>
+                    <a href="contacto.html">Contacto</a>
+                </div>
+            </div>
+
+            <div>
+                <h4>Medios de pago</h4>
+                <ul class="lista-footer-info">
+                    <li>Contraentrega (según cobertura)</li>
+                    <li>Nequi y transferencia bancaria</li>
+                    <li>Efectivo al coordinar entrega</li>
+                </ul>
+                <button type="button" class="enlace-info-footer" data-info-footer="pagos">
+                    Ver detalles de pago
+                </button>
+            </div>
+
+            <div>
+                <h4>Garantías y confianza</h4>
+                <ul class="lista-footer-info">
+                    <li>Respaldo por defectos de fábrica</li>
+                    <li>Reporte al recibir por daños en envío</li>
+                    <li>Atención directa y soporte</li>
+                </ul>
+                <div class="acciones-info-footer">
+                    <button type="button" class="enlace-info-footer" data-info-footer="garantias">
+                        Garantías y cambios
+                    </button>
+                    <button type="button" class="enlace-info-footer" data-info-footer="privacidad">
+                        Privacidad y datos
+                    </button>
+                </div>
+            </div>
+
+        </div>
+
+        <div id="caja-info-footer" class="caja-info-footer" hidden>
+            <div class="caja-info-footer-cabecera">
+                <strong id="titulo-info-footer">Información</strong>
+                <button type="button" id="cerrar-info-footer" aria-label="Cerrar información">✕</button>
+            </div>
+            <p id="texto-info-footer"></p>
         </div>
 
         <p class="copyright">
@@ -230,6 +280,41 @@
 
     <script>
     (function () {
+        const textosFooter = {
+            pagos: {
+                titulo: "Medios de pago disponibles",
+                cuerpo: "Aceptamos contraentrega (según zona de cobertura), Nequi, transferencia bancaria y efectivo. Al confirmar tu pedido te indicamos los pasos y datos según tu ciudad."
+            },
+            garantias: {
+                titulo: "Garantías, cambios y devoluciones",
+                cuerpo: "Los productos cuentan con respaldo ante defectos de fábrica. Si un artículo llega incompleto o averiado en el transporte, repórtalo con foto o video al momento de recibirlo conservando su empaque para gestionar la revisión o cambio."
+            },
+            privacidad: {
+                titulo: "Privacidad y manejo de datos",
+                cuerpo: "Usamos tus datos de contacto y dirección exclusivamente para gestionar tu pedido, coordinar la entrega y brindarte atención."
+            }
+        };
+
+        const caja = document.getElementById("caja-info-footer");
+        const tituloEl = document.getElementById("titulo-info-footer");
+        const textoEl = document.getElementById("texto-info-footer");
+        const btnCerrar = document.getElementById("cerrar-info-footer");
+
+        document.querySelectorAll("[data-info-footer]").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const clave = btn.getAttribute("data-info-footer");
+                const item = textosFooter[clave];
+                if (!item || !caja || !tituloEl || !textoEl) return;
+                tituloEl.textContent = item.titulo;
+                textoEl.textContent = item.cuerpo;
+                caja.hidden = false;
+            });
+        });
+
+        btnCerrar?.addEventListener("click", () => {
+            if (caja) caja.hidden = true;
+        });
+
         function obtenerCantidadCarrito() {
             try {
                 const raw = JSON.parse(localStorage.getItem("skenzi_carrito") || "[]");
