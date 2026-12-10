@@ -1,4 +1,3 @@
-
 /* ==========================================
    SKENZI HOME — CATÁLOGO COCINA
    SUPABASE + CARRITO
@@ -14,7 +13,6 @@ const PRECIO_COCINA = new Intl.NumberFormat("es-CO", {
 
 let productosCocina = [];
 
-// PROTEGER TEXTO HTML
 function escaparCocina(texto) {
     return String(texto ?? "").replace(/[&<>"']/g, c => ({
         "&": "&amp;",
@@ -25,20 +23,37 @@ function escaparCocina(texto) {
     })[c]);
 }
 
-// CARGAR PRODUCTOS
+function normalizarTextoCocina(texto) {
+    return String(texto || "")
+        .trim()
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "");
+}
+
 async function cargarCocina() {
-
     const galeria = document.getElementById("galeria-cocina");
-
     if (!galeria) return;
 
     try {
-
         const db = window.skenziDB;
-
         if (!db) {
             throw new Error("No existe conexión con Supabase.");
         }
+
+        const { data: categoriasData, error: errorCats } = await db
+            .from("categorias")
+            .select("id, nombre");
+
+        if (errorCats) {
+            console.warn("No se pudieron cargar categorías para filtrar:", errorCats);
+        }
+
+        const idsCocina = new Set(
+            (Array.isArray(categoriasData) ? categoriasData : [])
+                .filter(cat => normalizarTextoCocina(cat.nombre).includes("cocina"))
+                .map(cat => String(cat.id))
+        );
 
         const { data, error } = await db
             .from("productos")
@@ -49,18 +64,20 @@ async function cargarCocina() {
                 precio_venta,
                 existencias,
                 imagen_url,
+                categoria_id,
                 activo,
-                categorias (
-                    nombre
-                )
+                creado_en
             `)
             .eq("activo", true)
-            .eq("categorias.nombre", "Cocina")
             .order("creado_en", { ascending: false });
 
         if (error) throw error;
 
-        productosCocina = data || [];
+        productosCocina = (Array.isArray(data) ? data : []).filter(prod => {
+            const porId = idsCocina.has(String(prod.categoria_id || ""));
+            const porTexto = normalizarTextoCocina(prod.categoria_id || prod.categoria || "").includes("cocina");
+            return porId || porTexto;
+        });
 
         mostrarCocina();
 
@@ -68,9 +85,7 @@ async function cargarCocina() {
             "SKENZI HOME — Productos de cocina:",
             productosCocina.length
         );
-
     } catch (error) {
-
         console.error("Error cargando cocina:", error);
 
         galeria.innerHTML = `
@@ -82,26 +97,20 @@ async function cargarCocina() {
     }
 }
 
-// MOSTRAR PRODUCTOS
 function mostrarCocina() {
-
     const galeria = document.getElementById("galeria-cocina");
-
     if (!galeria) return;
 
     if (!productosCocina.length) {
-
         galeria.innerHTML = `
             <p class="mensaje-vacio">
                 Próximamente tendremos productos de cocina.
             </p>
         `;
-
         return;
     }
 
     galeria.innerHTML = productosCocina.map(producto => {
-
         const precio = Number(producto.precio_venta) || 0;
         const existencias = Number(producto.existencias) || 0;
 
@@ -162,13 +171,10 @@ function mostrarCocina() {
 
             </article>
         `;
-
     }).join("");
 }
 
-// AGREGAR AL CARRITO
 function agregarCocina(id) {
-
     const producto = productosCocina.find(
         p => String(p.id) === String(id)
     );
@@ -183,22 +189,22 @@ function agregarCocina(id) {
         p => String(p.id) === String(id)
     );
 
-    if (existente) {
+    const stockMax = Number(producto.existencias) || 0;
 
-        if (existente.cantidad >= Number(producto.existencias)) {
+    if (existente) {
+        if (stockMax > 0 && existente.cantidad >= stockMax) {
             alert("No hay más unidades disponibles.");
             return;
         }
-
-        existente.cantidad++;
-
+        existente.cantidad += 1;
     } else {
-
         carrito.push({
             id: producto.id,
+            nombre: producto.nombre,
+            precio: Number(producto.precio_venta) || 0,
+            imagen: producto.imagen_url || "",
             cantidad: 1
         });
-
     }
 
     localStorage.setItem(
@@ -209,22 +215,16 @@ function agregarCocina(id) {
     alert("¡Producto agregado al carrito!");
 }
 
-// EVENTOS
 document.addEventListener("click", evento => {
-
     const boton = evento.target.closest("[data-agregar-cocina]");
-
     if (boton) {
         agregarCocina(boton.dataset.agregarCocina);
     }
-
 });
 
-// FUNCIONES ACCESIBLES
 window.cargarCocina = cargarCocina;
 window.mostrarCocina = mostrarCocina;
 
-// INICIAR
 document.addEventListener(
     "DOMContentLoaded",
     cargarCocina
